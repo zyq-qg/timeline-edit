@@ -1,0 +1,163 @@
+/* 打印视图样式：屏幕上的预览与实际打印用同一套排版。
+ * 打印时只输出 .print-root，其余界面全部隐藏。
+ * 排版用缩进大纲而不是树形展开——A4 纸面窄，展开的树放不下几层。 */
+
+.print-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  background: #8f8c85;
+}
+.print-preview[hidden] { display: none; }
+
+.print-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 18px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+.print-toolbar-hint { color: var(--text-2); font-size: 13px; }
+.print-toolbar .btn-primary { margin-left: auto; }
+
+.print-sheet {
+  flex: 1;
+  overflow: auto;
+  padding: 24px;
+}
+
+.print-root {
+  width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto;
+  padding: 18mm 16mm;
+  background: #fff;
+  color: #2b2b2b;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
+  font: 11pt/1.65 var(--font);
+}
+
+.print-header {
+  margin-bottom: 10mm;
+  padding-bottom: 4mm;
+  border-bottom: 1px solid #e2e2e2;
+}
+.print-title { margin: 0; font-size: 20pt; font-weight: 700; }
+.print-meta { margin-top: 2mm; font-size: 10pt; color: #6a6a6a; }
+
+.print-axis { margin-bottom: 10mm; }
+.print-axis-title {
+  margin: 0 0 4mm;
+  font-size: 13pt;
+  font-weight: 700;
+}
+.print-empty { margin: 0; color: #9c9c9c; font-size: 10pt; }
+
+.print-nodes, .print-children {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 9mm;
+}
+.print-nodes.print-root { padding-left: 0; }
+.print-children { border-left: 2px solid var(--branch, #e2e2e2); }
+
+.print-node { position: relative; padding: 0 0 4mm; break-inside: avoid; }
+.print-dot {
+  position: absolute;
+  left: -9mm;
+  top: 1.6mm;
+  width: 3mm;
+  height: 3mm;
+  border-radius: 50%;
+  background: #fff;
+  border: 0.9mm solid var(--branch, #9a9a9a);
+}
+.print-node-head { display: flex; align-items: baseline; gap: 3mm; }
+.print-node-title { font-weight: 600; font-size: 11.5pt; }
+.print-node-time {
+  font-size: 9.5pt;
+  color: #6a6a6a;
+  border: 1px solid #e2e2e2;
+  border-radius: 3px;
+  padding: 0 2mm;
+}
+.print-node-body {
+  margin-top: 1mm;
+  white-space: pre-wrap;
+  color: #3f3f3f;
+  overflow-wrap: anywhere;
+}
+.print-subaxis { margin-top: 1mm; font-size: 9.5pt; color: #6a6a6a; }
+.print-links {
+  margin: 1mm 0 0;
+  padding-left: 5mm;
+  font-size: 9.5pt;
+  color: #6a6a6a;
+}
+
+.print-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3mm;
+  margin-top: 2mm;
+}
+.print-figure { margin: 0; width: 52mm; break-inside: avoid; }
+.print-figure img {
+  display: block;
+  width: 52mm;
+  height: 36mm;
+  object-fit: cover;
+  border: 1px solid #ececec;
+}
+.print-figure figcaption { margin-top: 1mm; font-size: 9pt; color: #6a6a6a; }
+.print-missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52mm;
+  height: 36mm;
+  border: 1px dashed #d9d9d9;
+  color: #9c9c9c;
+  font-size: 9pt;
+  text-align: center;
+  padding: 2mm;
+}
+
+@media print {
+  @page { size: A4 portrait; margin: 0; }
+
+  html, body {
+    display: block;
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  .topbar, .page-tabs, .workspace, .statusbar, .toast, .overlay,
+  .print-toolbar {
+    display: none !important;
+  }
+  /* 打印时即使打印视图还处在隐藏状态也要输出：
+     beforeprint 会把内容填进来，浏览器菜单里的「打印」走的就是这条路。 */
+  .print-preview, .print-preview[hidden] {
+    position: static;
+    display: block !important;
+    background: none;
+    overflow: visible;
+  }
+  .print-sheet {
+    display: block;
+    overflow: visible;
+    padding: 0;
+  }
+  .print-root {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 14mm 14mm;
+    box-shadow: none;
+  }
+}
