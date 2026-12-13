@@ -89,10 +89,11 @@
       }
       var loc = store.locate(link.target);
       if (loc) {
-        var axis = store.findAxis(loc.axisId);
-        // 目标在别的页面上时先切过去
-        if (axis && axis.kind === 'page' && axis.page.id !== store.project.settings.activePage) {
-          store.setActivePage(axis.page.id);
+        var found = store.findAxis(loc.axisId);
+        // 目标在别的页面上时先切过去。findAxis 返回的是 {page, axis, index}，
+        // 没有 kind 字段，判断要落在 found.page 上。
+        if (found && found.page.id !== store.project.settings.activePage) {
+          store.setActivePage(found.page.id);
         }
       }
       // 把沿途折叠的祖先展开，否则看不见目标

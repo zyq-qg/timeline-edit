@@ -42,7 +42,9 @@
       if (asset.mode !== 'embed') return;
       var bytes = TL.assets.bytesOf(id);
       if (!bytes) { skipped++; return; }
-      files.push({ name: asset.file, bytes: bytes });
+      // 兜底：条目名不能为空，否则图片会写进一个无名条目，下次打开找不回来。
+      var name = asset.file || ('assets/' + id + '.' + (TL.ext(asset.name) || 'bin'));
+      files.push({ name: name, bytes: bytes });
     });
 
     return { bytes: TL.zip.write(files), skipped: skipped };

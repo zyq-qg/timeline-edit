@@ -312,10 +312,15 @@
       TL.h('button', {
         class: 'axis-title' + (selected ? ' is-selected' : ''),
         type: 'button',
-        title: '选中这条时间轴',
+        title: '选中这条时间轴；双击可改名',
         onclick: function (event) {
           event.stopPropagation();
           store.select(null, axis.id);
+        },
+        ondblclick: function (event) {
+          event.stopPropagation();
+          event.preventDefault();
+          TL.actions.focusAxisTitle(axis.id);
         }
       }, axis.title || '未命名时间轴'),
       TL.h('span', { class: 'axis-count' }, axis.nodes.length + ' 个顶层节点'),
@@ -329,6 +334,14 @@
         }
       }, '＋ 节点')
     ]);
+
+    // 右键标题栏：轴自己的菜单（新增节点 / 粘贴 / 重命名）
+    head.addEventListener('contextmenu', function (event) {
+      event.preventDefault();
+      event.stopPropagation();
+      store.select(null, axis.id);
+      TL.menu.open(event.clientX, event.clientY, TL.menu.itemsForAxis(store, axis.id));
+    });
 
     var hasRootTimes = axis.nodes.some(function (nid) {
       var node = store.findNode(nid);

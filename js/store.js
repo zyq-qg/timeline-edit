@@ -116,12 +116,20 @@
     Object.keys(rawAssets).forEach(function (id) {
       var a = rawAssets[id];
       if (!a || typeof a !== 'object') return;
+      var name = typeof a.name === 'string' ? a.name : id;
+      var mode = a.mode === 'path' ? 'path' : 'embed';
+      var file = typeof a.file === 'string' ? a.file : '';
+      // 第 1 版的文件没有 file 字段。mode 兜底成 embed 时 file 也必须补出来，
+      // 否则打包会写出一个空名字的 zip 条目，图片再也取不回来。
+      if (mode === 'embed' && !file) {
+        file = 'assets/' + id + '.' + (TL.ext(name) || 'bin');
+      }
       project.assets[id] = {
-        name: typeof a.name === 'string' ? a.name : id,
+        name: name,
         mime: typeof a.mime === 'string' ? a.mime : TL.guessMime(a.name),
-        mode: a.mode === 'path' ? 'path' : 'embed',
+        mode: mode,
         path: typeof a.path === 'string' ? a.path : '',
-        file: typeof a.file === 'string' ? a.file : ''
+        file: file
       };
     });
 
@@ -166,11 +174,15 @@
     }
 
     // 页面与轴
+    var seenPages = {};
     var seenAxes = {};
     project.pages = asArray(raw.pages).filter(function (p) {
       return p && typeof p === 'object';
     }).map(function (p, i) {
       var pageId = typeof p.id === 'string' && p.id ? p.id : TL.uid('pg');
+      // 重复的页面 ID 会让 findPage 永远只返回第一个，第二页从此无法访问
+      if (seenPages[pageId]) fail('页面 ID 重复：' + pageId);
+      seenPages[pageId] = true;
       var axes = asArray(p.axes).filter(function (a) {
         return a && typeof a === 'object';
       }).map(function (a, j) {
@@ -190,7 +202,7 @@
       }
       return {
         id: pageId,
-        title: typeof p.title === 'string' ? p.title : '页面 ' + (i + 1),
+        title: typeof p.title === 'string' ? p.title : '页面' + TL.cnNum(i + 1),
         axes: axes
       };
     });
@@ -534,6 +546,24 @@
       });
     }
 
+    /**
+     * 清掉指向已删除目标的链接。
+     * 删节点、删时间轴、删页面三条路径共用，否则悬空链接会一直留到下次打开才暴露。
+     * removedNodes / removedAxes 都是 ID 数组。
+     */
+    function pruneLinks(removedNodes, removedAxes) {
+      var nodes = removedNodes || [];
+      var axes = removedAxes || [];
+      if (!nodes.length && !axes.length) return;
+      Object.keys(project.nodes).forEach(function (id) {
+        project.nodes[id].links = project.nodes[id].links.filter(function (link) {
+          if (link.type === 'node') return nodes.indexOf(link.target) < 0;
+          if (link.type === 'axis') return axes.indexOf(link.target) < 0;
+          return true;
+        });
+      });
+    }
+
     /** 删除节点及其整棵子树 */
     function deleteNodes(ids) {
       var tops = topmost(ids.filter(function (id) { return !!project.nodes[id]; }));
@@ -554,11 +584,7 @@
         });
         removed.forEach(function (id) { delete project.nodes[id]; });
         // 指向被删目标的链接一并清掉
-        Object.keys(project.nodes).forEach(function (id) {
-          project.nodes[id].links = project.nodes[id].links.filter(function (link) {
-            return !(link.type === 'node' && removed.indexOf(link.target) >= 0);
-          });
-        });
+        pruneLinks(removed, null);
         selection.nodeIds = selection.nodeIds.filter(function (id) {
           return removed.indexOf(id) < 0;
         });
@@ -943,19 +969,71 @@
       return { ids: clipboard.roots.map(function (oldId) { return map[oldId]; }), missingAssets: missingAssets };
     }
 
-    /** 原地复制一份，紧跟在原节点后面 */
+    /**
+     * 原地复制一份，紧跟在原节点后面。
+     * 不能对每个 id 各调一次 paste()：paste 用的是整个剪贴板，
+     * n 个节点会各粘 n 份，结果是 n² 而不是 n。
+     * 这里把复制品依次插回原位，一次提交完成。
+     */
     function duplicateNodes(ids) {
       var tops = topmost(ids.filter(function (id) { return !!project.nodes[id]; }));
       if (!tops.length) return [];
+
+      // 每个原节点各自记下插入位置（同级、紧跟其后）
+      var spots = tops.map(function (id) {
+        return { id: id, loc: locate(id) };
+      }).filter(function (spot) { return !!spot.loc; });
+      if (!spots.length) return [];
+
+      // 复制整批（含子树）到剪贴板，再克隆一份出来
       var saved = clipboard;
       copyNodes(tops);
-      var results = [];
-      // 倒着做：每次都插在原节点后面，前面的节点位置不受影响
-      tops.slice().reverse().forEach(function (id) {
-        var result = paste({ nodeId: id });
-        if (result) results = result.ids.concat(results);
-      });
+      var source = clipboard;
       clipboard = saved;
+
+      var map = {};
+      Object.keys(source.nodes).forEach(function (oldId) { map[oldId] = TL.uid('nd'); });
+
+      var clones = {};
+      Object.keys(source.nodes).forEach(function (oldId) {
+        var copy = TL.clone(source.nodes[oldId]);
+        copy.id = map[oldId];
+        copy.children = [];
+        clones[copy.id] = copy;
+      });
+      // 子树关系在副本之间重建
+      Object.keys(source.nodes).forEach(function (oldId) {
+        clones[map[oldId]].children = source.nodes[oldId].children.map(function (kid) {
+          return map[kid];
+        });
+      });
+
+      var results = [];
+      commit('原地复制 ' + tops.length + ' 个节点', function () {
+        Object.keys(clones).forEach(function (id) { project.nodes[id] = clones[id]; });
+        // 副本内部的链接指向副本自己；其余链接按原样保留
+        Object.keys(clones).forEach(function (id) {
+          project.nodes[id].links = project.nodes[id].links.map(function (link) {
+            if (link.type === 'node' && map[link.target]) {
+              return { type: 'node', target: map[link.target], label: link.label };
+            }
+            return link;
+          }).filter(function (link) { return linkIsValid(link, id); });
+        });
+
+        // 每个顶层节点后面插一个副本；倒着插，前面节点的下标不受影响
+        spots.slice().reverse().forEach(function (spot) {
+          var at = spot.loc.list.indexOf(spot.id);
+          if (at < 0) return;
+          spot.loc.list.splice(at + 1, 0, map[spot.id]);
+        });
+
+        results = tops.map(function (id) { return map[id]; });
+        selection.nodeIds = results.slice();
+        selection.nodeId = results[0] || null;
+        selection.axisId = null;
+      });
+
       return results;
     }
 
@@ -979,10 +1057,27 @@
       }, { origin: 'view' });
     }
 
+    /**
+     * 挑一个没被占用的页面默认名：页面一、页面二……
+     * 不能直接用 pages.length + 1 —— 删掉中间的页面后 length 会变小，
+     * 新建的页面就会和已有页面重名（有「页面三」时又建出一个「页面三」）。
+     */
+    function nextPageTitle() {
+      var used = {};
+      project.pages.forEach(function (p) {
+        if (p && typeof p.title === 'string') used[p.title] = true;
+      });
+      for (var n = 1; n <= 999; n++) {
+        var title = '页面' + TL.cnNum(n);
+        if (!used[title]) return title;
+      }
+      return '页面' + TL.cnNum(project.pages.length + 1);
+    }
+
     function addPage(title) {
       var page = {
         id: TL.uid('pg'),
-        title: title || '页面 ' + (project.pages.length + 1),
+        title: title || nextPageTitle(),
         axes: [{ id: TL.uid('ax'), title: '主时间轴', nodes: [] }]
       };
       commit('新增页面', function () {
@@ -1001,12 +1096,16 @@
       if (index < 0) return false;
       var page = project.pages[index];
       var removed = [];
+      var removedAxes = [];
       page.axes.forEach(function (axis) {
+        removedAxes.push(axis.id);
         axis.nodes.forEach(function (nid) { removed = removed.concat(subtreeIds(nid)); });
       });
       commit('删除页面', function () {
         project.pages.splice(index, 1);
         removed.forEach(function (id) { delete project.nodes[id]; });
+        // 别页指向本页节点或时间轴的链接一并清掉
+        pruneLinks(removed, removedAxes);
         if (project.settings.activePage === pageId) {
           project.settings.activePage = project.pages[Math.min(index, project.pages.length - 1)].id;
         }
@@ -1047,6 +1146,9 @@
       commit('删除时间轴', function () {
         found.page.axes.splice(found.index, 1);
         removed.forEach(function (id) { delete project.nodes[id]; });
+        // 指向这条轴、以及轴上节点的链接一并清掉
+        pruneLinks(removed, [axisId]);
+        if (selection.axisId === axisId) selection.axisId = null;
       });
       return true;
     }

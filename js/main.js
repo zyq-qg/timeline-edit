@@ -14,6 +14,7 @@
   var printScope = null;
   var links = null;
   var linkClipboard = null;   // 「复制节点链接」留下的引用
+  var pageRename = null;      // 正在进行的页面标签改名：它的 finish 函数
 
   var els = {
     projectName: document.getElementById('project-name'),
@@ -41,18 +42,75 @@
   /* 渲染                                                                */
   /* ------------------------------------------------------------------ */
 
+  /**
+   * 页面标签就地改名：把标签换成输入框，回车或失焦提交，Esc 取消。
+   * 与节点改名的手感一致，但改的是页面标题。
+   */
+  function beginPageRename(pageId, labelEl) {
+    var page = store.findPage(pageId);
+    if (!page || !labelEl || !labelEl.parentNode) return;
+    if (pageRename) pageRename(true);
+
+    var input = TL.h('input', {
+      class: 'rename-input tab-rename',
+      type: 'text',
+      value: page.title,
+      placeholder: '页面名称'
+    });
+    var done = false;
+
+    function finish(save) {
+      if (done) return false;
+      done = true;
+      if (pageRename === finish) pageRename = null;
+      var value = input.value.trim();
+      var changed = false;
+      if (save && value && value !== page.title && store.findPage(pageId)) {
+        store.setPageTitle(pageId, value);
+        changed = true;
+      }
+      // setPageTitle 会触发重绘；没改动时手动换回标签
+      if (input.parentNode) {
+        var fresh = store.findPage(pageId);
+        labelEl.textContent = (fresh && fresh.title) || '未命名页面';
+        input.parentNode.replaceChild(labelEl, input);
+      }
+      return changed;
+    }
+
+    input.addEventListener('keydown', function (event) {
+      if (event.key === 'Enter') { event.preventDefault(); finish(true); }
+      if (event.key === 'Escape') { event.preventDefault(); finish(false); }
+      event.stopPropagation();
+    });
+    input.addEventListener('blur', function () { finish(true); });
+    input.addEventListener('contextmenu', function (event) { event.stopPropagation(); });
+    pageRename = finish;
+    labelEl.parentNode.replaceChild(input, labelEl);
+    input.focus();
+    input.select();
+  }
+
   function renderTabs() {
     TL.clear(tabs);
+    pageRename = null;
     var project = store.project;
     project.pages.forEach(function (page) {
       var active = page.id === project.settings.activePage;
+      var label = TL.h('button', {
+        class: 'tab-label',
+        type: 'button',
+        title: page.title + '（双击改名，右键更多操作）',
+        onclick: function () { store.setActivePage(page.id); },
+        ondblclick: function (event) {
+          event.preventDefault();
+          event.stopPropagation();
+          beginPageRename(page.id, label);
+        }
+      }, page.title || '未命名页面');
+
       var tab = TL.h('div', { class: 'tab' + (active ? ' is-active' : '') }, [
-        TL.h('button', {
-          class: 'tab-label',
-          type: 'button',
-          title: page.title,
-          onclick: function () { store.setActivePage(page.id); }
-        }, page.title || '未命名页面'),
+        label,
         project.pages.length > 1 && active ? TL.h('button', {
           class: 'tab-close',
           type: 'button',
@@ -61,6 +119,21 @@
           onclick: function () { actions.deletePage(page.id); }
         }, '×') : null
       ]);
+
+      // 右键标签：重命名 / 新增页面 / 删除页面
+      tab.addEventListener('contextmenu', function (event) {
+        event.preventDefault();
+        event.stopPropagation();
+        var items = [
+          { label: '重命名页面', action: function () { beginPageRename(page.id, label); } },
+          { label: '新增页面', action: function () { store.addPage(); } },
+          { separator: true },
+          { label: '删除页面', danger: true, disabled: project.pages.length <= 1,
+            action: function () { actions.deletePage(page.id); } }
+        ];
+        TL.menu.open(event.clientX, event.clientY, items);
+      });
+
       tabs.appendChild(tab);
     });
     tabs.appendChild(TL.h('button', {

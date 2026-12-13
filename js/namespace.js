@@ -154,6 +154,26 @@
     return m ? m[1].toLowerCase() : '';
   };
 
+  /**
+   * 中文数字：1 → 一，12 → 十二，25 → 二十五。
+   * 用于「页面二」这类默认名字，与「页面一」保持同一种写法。
+   * 超出 99 时直接回退成阿拉伯数字，不做更复杂的读法。
+   */
+  TL.cnNum = function (n) {
+    var digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+    var num = Math.floor(Number(n));
+    if (!isFinite(num) || num < 0) return String(n);
+    if (num < 10) return digits[num];
+    if (num < 100) {
+      var tens = Math.floor(num / 10);
+      var ones = num % 10;
+      // 10~19 读作「十几」，不写「一十」
+      var head = tens === 1 ? '十' : digits[tens] + '十';
+      return head + (ones ? digits[ones] : '');
+    }
+    return String(num);
+  };
+
   /** 根据扩展名推断 MIME */
   TL.guessMime = function (name, fallback) {
     var map = {
