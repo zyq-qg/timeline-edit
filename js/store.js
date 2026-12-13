@@ -226,17 +226,22 @@
     });
     if (droppedLinks) warnings.push('有 ' + droppedLinks + ' 个链接指向不存在的目标，已丢弃');
 
-    // 结构检查：每个节点只能出现一次，且不能成环
+    // 结构检查：每个节点只能出现一次，且不能成环。
+    // 用显式栈：导入的文件可能有几千层深，递归会爆栈。
     var visited = {};
-    function walk(id) {
-      if (visited[id]) fail('节点结构已损坏：节点「' + id + '」被重复引用或形成了环');
-      visited[id] = true;
-      var node = project.nodes[id];
-      if (!node) fail('节点结构已损坏：找不到节点「' + id + '」');
-      node.children.forEach(walk);
+    function walkList(rootList) {
+      var stack = rootList.slice();
+      while (stack.length) {
+        var id = stack.pop();
+        if (visited[id]) fail('节点结构已损坏：节点「' + id + '」被重复引用或形成了环');
+        visited[id] = true;
+        var node = project.nodes[id];
+        if (!node) fail('节点结构已损坏：找不到节点「' + id + '」');
+        for (var i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]);
+      }
     }
     project.pages.forEach(function (page) {
-      page.axes.forEach(function (axis) { axis.nodes.forEach(walk); });
+      page.axes.forEach(function (axis) { walkList(axis.nodes); });
     });
 
     var orphans = Object.keys(project.nodes).filter(function (id) { return !visited[id]; });
@@ -268,6 +273,9 @@
     var lastCoalesceKey = null;
     var lastCoalesceTime = 0;
     var savedFingerprint = fingerprint(project);
+    // 保存点落在撤销栈的哪个快照上（null 表示当前状态就是保存点）。
+    // 淘汰旧快照时要绕开它，否则用户保存后按很多次撤销就回不到刚存下的样子。
+    var savedStackIndex = null;
     var listeners = [];
 
     function fingerprint(p) {
@@ -307,7 +315,17 @@
           project: TL.clone(project),
           selection: TL.clone(selection)
         });
-        if (undoStack.length > TL.UNDO_LIMIT) undoStack.shift();
+        // savedStackIndex 为 null 表示「当前状态就是保存点」。
+        // 刚压进去的这份快照正是当前状态，所以保存点落到栈尾；
+        // 若保存点早已在栈里，压栈不会改变它的下标，别去动它。
+        if (savedStackIndex === null) savedStackIndex = undoStack.length - 1;
+
+        if (undoStack.length > TL.UNDO_LIMIT) {
+          // 淘汰最旧的一条，但要保住保存点：它若在栈底，就改删第二条。
+          var dropAt = (savedStackIndex === 0) ? 1 : 0;
+          undoStack.splice(dropAt, 1);
+          if (savedStackIndex !== null && dropAt === 0) savedStackIndex--;
+        }
       }
       lastCoalesceKey = coalesce;
       lastCoalesceTime = now;
@@ -397,15 +415,26 @@
       return ancestor.children.some(function (cid) { return isInside(nodeId, cid); });
     }
 
-    /** 节点及其整棵子树 */
+    /**
+     * 节点及其整棵子树。
+     * 用显式栈而不是递归：导入的文件可以有几千层深，
+     * 递归会直接爆栈（RangeError）。
+     */
     function subtreeIds(nodeId) {
       var out = [];
-      (function walk(id) {
+      var stack = [nodeId];
+      var guard = 0;
+      var limit = 200000;   // 防呆：万一数据成环也不至于死循环
+      while (stack.length && guard++ < limit) {
+        var id = stack.pop();
         out.push(id);
         var node = project.nodes[id];
-        if (!node) return;
-        node.children.forEach(walk);
-      })(nodeId);
+        if (!node) continue;
+        // 倒序压栈，保证子节点按原顺序展开
+        for (var i = node.children.length - 1; i >= 0; i--) {
+          stack.push(node.children[i]);
+        }
+      }
       return out;
     }
 
@@ -413,13 +442,21 @@
     function docOrder(nodeId) {
       var counter = 0;
       var result = -1;
-      function walkList(list) {
-        for (var i = 0; i < list.length && result < 0; i++) {
-          if (list[i] === nodeId) { result = counter; return; }
+      // 显式栈的深度优先遍历，顺序与递归版一致
+      function walkList(rootList) {
+        var stack = [{ list: rootList, index: 0 }];
+        while (stack.length && result < 0) {
+          var frame = stack[stack.length - 1];
+          if (frame.index >= frame.list.length) {
+            stack.pop();
+            continue;
+          }
+          var id = frame.list[frame.index++];
+          if (id === nodeId) { result = counter; return; }
           counter++;
-          var node = project.nodes[list[i]];
-          if (!node) continue;
-          walkList(node.children);
+          var node = project.nodes[id];
+          if (!node || !node.children.length) continue;
+          stack.push({ list: node.children, index: 0 });
         }
       }
       project.pages.forEach(function (page) {
@@ -432,13 +469,21 @@
     function pageOrder(pageId) {
       var page = findPage(pageId || project.settings.activePage) || activePage();
       var out = [];
-      function walkList(list) {
-        list.forEach(function (id) {
+      // 同样改成显式栈：顺序与递归的先序遍历一致
+      function walkList(rootList) {
+        var stack = [{ list: rootList, index: 0 }];
+        while (stack.length) {
+          var frame = stack[stack.length - 1];
+          if (frame.index >= frame.list.length) {
+            stack.pop();
+            continue;
+          }
+          var id = frame.list[frame.index++];
           out.push(id);
           var node = project.nodes[id];
-          if (!node) return;
-          walkList(node.children);
-        });
+          if (!node || !node.children.length) continue;
+          stack.push({ list: node.children, index: 0 });
+        }
       }
       page.axes.forEach(function (axis) { walkList(axis.nodes); });
       return out;
@@ -702,6 +747,21 @@
      */
     function addAsset(info, nodeId) {
       var id = info.id || TL.uid('as');
+      // 同一份素材被第二次登记时沿用原记录，不要覆盖元数据。
+      // 否则文件路径可能被换掉，而已经引用它的节点会指向错的文件。
+      if (project.assets[id]) {
+        var existing = project.assets[id];
+        var alreadyOnNode = !!(nodeId && project.nodes[nodeId] &&
+          project.nodes[nodeId].media.some(function (m) { return m.asset === id; }));
+        if (!alreadyOnNode) {
+          commit('引用已有素材', function () {
+            if (nodeId && project.nodes[nodeId]) {
+              project.nodes[nodeId].media.push({ asset: id, caption: '' });
+            }
+          });
+        }
+        return { id: id, overSize: (info.size || 0) > TL.MAX_EMBED_BYTES, reused: true };
+      }
       var asset = {
         name: info.name,
         mime: info.mime,
@@ -1039,6 +1099,8 @@
 
     function markSaved() {
       savedFingerprint = fingerprint(project);
+      // 当前状态即保存点；它在撤销栈里的位置是「栈顶之上」
+      savedStackIndex = null;
       // 保存点必须是一个可以撤销回来的位置：断开输入合并，
       // 否则保存后的第一次输入会并进保存前的那一步，撤销不到保存点。
       lastCoalesceKey = null;
@@ -1217,7 +1279,11 @@
 
     function undo() {
       if (!undoStack.length) return null;
+      var poppedAt = undoStack.length - 1;
       var snapshot = undoStack.pop();
+      // 弹掉的正是保存点：它回到了「当前状态」，标记为 null。
+      // 其余情况出栈不改变已有元素的下标，不要动。
+      if (savedStackIndex === poppedAt) savedStackIndex = null;
       var label = snapshot.label;
       var old = swap(snapshot);
       old.label = label;
@@ -1234,6 +1300,8 @@
       var old = swap(snapshot);
       old.label = label;
       undoStack.push(old);
+      // 重做前「当前状态就是保存点」时，它随 old 被压进了栈尾
+      if (savedStackIndex === null) savedStackIndex = undoStack.length - 1;
       lastCoalesceKey = null;
       emit({ label: '重做：' + label, origin: 'redo' });
       return label;
@@ -1264,6 +1332,7 @@
       undoStack.length = 0;
       redoStack.length = 0;
       lastCoalesceKey = null;
+      savedStackIndex = null;
       savedFingerprint = fingerprint(project);
       emit({ label: '已载入项目', origin: 'io' });
       return result.warnings;
@@ -1275,6 +1344,7 @@
       undoStack.length = 0;
       redoStack.length = 0;
       lastCoalesceKey = null;
+      savedStackIndex = null;
       savedFingerprint = fingerprint(project);
       emit({ label: '新建项目', origin: 'io' });
     }

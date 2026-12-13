@@ -70,62 +70,91 @@
 
   /** 读取 zip，返回 Promise<[{name, bytes}]>，目录项会被跳过。 */
   function read(input) {
-    var bytes = toBytes(input);
-    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    var eocd = findEocd(bytes);
-    if (eocd < 0 || eocd + 22 > bytes.length) {
-      return Promise.reject(new Error('不是有效的 zip 文件'));
-    }
-    var count = view.getUint16(eocd + 10, true);
-    var pos = view.getUint32(eocd + 16, true);
-    var chain = Promise.resolve();
-    var entries = [];
+    // 整个解析过程都包在 Promise 里：中途任何同步抛错都会变成 rejection，
+    // 调用方的 .catch 才接得住（以前畸形中央目录会同步抛 RangeError）。
+    return Promise.resolve().then(function () {
+      var bytes = toBytes(input);
+      var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      var eocd = findEocd(bytes);
+      if (eocd < 0 || eocd + 22 > bytes.length) {
+        throw new Error('不是有效的 zip 文件');
+      }
+      var count = view.getUint16(eocd + 10, true);
+      var pos = view.getUint32(eocd + 16, true);
+      var chain = Promise.resolve();
+      var entries = [];
 
-    for (var i = 0; i < count; i++) {
-      (function (pos) {
-        chain = chain.then(function () {
-          if (pos + 46 > bytes.length || view.getUint32(pos, true) !== 0x02014b50) {
-            throw new Error('zip 中央目录已损坏');
-          }
-          var method = view.getUint16(pos + 10, true);
-          var compSize = view.getUint32(pos + 20, true);
-          var nameLen = view.getUint16(pos + 28, true);
-          var extraLen = view.getUint16(pos + 30, true);
-          var commentLen = view.getUint16(pos + 32, true);
-          var localOffset = view.getUint32(pos + 42, true);
-          var name = decodeName(bytes.subarray(pos + 46, pos + 46 + nameLen));
+      for (var i = 0; i < count; i++) {
+        (function (pos) {
+          chain = chain.then(function () {
+            // 读中央目录项之前先确认整块都在范围内
+            if (pos + 46 > bytes.length) {
+              throw new Error('zip 中央目录已损坏：条目越界');
+            }
+            if (view.getUint32(pos, true) !== 0x02014b50) {
+              throw new Error('zip 中央目录已损坏');
+            }
+            var method = view.getUint16(pos + 10, true);
+            var crc = view.getUint32(pos + 16, true);
+            var compSize = view.getUint32(pos + 20, true);
+            var nameLen = view.getUint16(pos + 28, true);
+            var extraLen = view.getUint16(pos + 30, true);
+            var commentLen = view.getUint16(pos + 32, true);
+            var localOffset = view.getUint32(pos + 42, true);
 
-          if (name.charAt(name.length - 1) === '/') return; // 目录项
+            if (pos + 46 + nameLen + extraLen + commentLen > bytes.length) {
+              throw new Error('zip 中央目录已损坏：条目长度越界');
+            }
+            var name = decodeName(bytes.subarray(pos + 46, pos + 46 + nameLen));
 
-          if (localOffset + 30 > bytes.length ||
-              view.getUint32(localOffset, true) !== 0x04034b50) {
-            throw new Error('zip 条目「' + name + '」已损坏');
-          }
-          var localNameLen = view.getUint16(localOffset + 26, true);
-          var localExtraLen = view.getUint16(localOffset + 28, true);
-          var start = localOffset + 30 + localNameLen + localExtraLen;
-          var raw = bytes.subarray(start, start + compSize);
+            if (name.charAt(name.length - 1) === '/') return; // 目录项
 
-          if (method === 0) {
-            entries.push({ name: name, bytes: raw.slice() });
-            return null;
-          }
-          if (method === 8) {
-            return inflateRaw(raw).then(function (data) {
+            if (localOffset + 30 > bytes.length ||
+                view.getUint32(localOffset, true) !== 0x04034b50) {
+              throw new Error('zip 条目「' + name + '」已损坏');
+            }
+            var localNameLen = view.getUint16(localOffset + 26, true);
+            var localExtraLen = view.getUint16(localOffset + 28, true);
+            var start = localOffset + 30 + localNameLen + localExtraLen;
+
+            // 条目数据被截断时不能静默返回短内容
+            if (start + compSize > bytes.length) {
+              throw new Error('zip 条目「' + name + '」的数据被截断：' +
+                '声明 ' + compSize + ' 字节，实际只剩 ' + Math.max(0, bytes.length - start) + ' 字节');
+            }
+            var raw = bytes.subarray(start, start + compSize);
+
+            function accept(data) {
+              // 校验 CRC：损坏的数据不能静默通过
+              var actual = crc32(data);
+              if (actual !== crc) {
+                throw new Error('zip 条目「' + name + '」校验失败：数据已损坏（CRC 不符）');
+              }
               entries.push({ name: name, bytes: data });
-            });
-          }
-          throw new Error('zip 条目「' + name + '」使用了不支持的压缩方式（' + method + '）');
-        });
-      })(pos);
+            }
 
-      var nameLen = view.getUint16(pos + 28, true);
-      var extraLen = view.getUint16(pos + 30, true);
-      var commentLen = view.getUint16(pos + 32, true);
-      pos += 46 + nameLen + extraLen + commentLen;
-    }
+            if (method === 0) {
+              accept(raw.slice());
+              return null;
+            }
+            if (method === 8) {
+              return inflateRaw(raw).then(accept);
+            }
+            throw new Error('zip 条目「' + name + '」使用了不支持的压缩方式（' + method + '）');
+          });
+        })(pos);
 
-    return chain.then(function () { return entries; });
+        if (pos + 46 > bytes.length) {
+          throw new Error('zip 中央目录已损坏：条目越界');
+        }
+        var nameLen = view.getUint16(pos + 28, true);
+        var extraLen = view.getUint16(pos + 30, true);
+        var commentLen = view.getUint16(pos + 32, true);
+        pos += 46 + nameLen + extraLen + commentLen;
+      }
+
+      return chain.then(function () { return entries; });
+    });
   }
 
   /** 写出 zip，files = [{name, bytes}]，返回 Uint8Array。 */
