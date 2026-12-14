@@ -8,8 +8,9 @@
 
   /**
    * 通用弹窗。opts = {title, content, actions:[{label, value, primary, danger}],
-   *                 dismissValue, wide, onOpen(box)}
+   *                 dismissValue, wide, className, onOpen(box, close)}
    * 返回 Promise，点按钮时得到对应 value，按 Esc 或点遮罩得到 dismissValue。
+   * onOpen 的第二个参数 close(value) 让内容区里的按钮也能直接关闭并带回结果。
    */
   function dialog(opts) {
     return new Promise(function (resolve) {
@@ -25,7 +26,8 @@
       });
 
       var box = TL.h('div', {
-        class: 'dialog' + (opts.wide ? ' dialog-wide' : ''),
+        class: 'dialog' + (opts.wide ? ' dialog-wide' : '') +
+          (opts.className ? ' ' + opts.className : ''),
         role: 'dialog',
         'aria-modal': 'true'
       }, [
@@ -63,7 +65,7 @@
       document.body.appendChild(overlay);
       openCount++;
 
-      if (typeof opts.onOpen === 'function') opts.onOpen(box);
+      if (typeof opts.onOpen === 'function') opts.onOpen(box, close);
 
       var focusTarget = box.querySelector('[data-autofocus]') ||
         box.querySelector('.btn-primary') || buttons[0];

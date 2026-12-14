@@ -295,8 +295,10 @@
     // 保存点落在撤销栈的哪个快照上（null 表示当前状态就是保存点）。
     // 淘汰旧快照时要绕开它，否则用户保存后按很多次撤销就回不到刚存下的样子。
     var savedStackIndex = null;
-    // 上次保存到文件的时刻（ISO 字符串）；从未保存过时为空串
+    // 上次主动保存的时刻（ISO 字符串）；从未保存过时为空串
     var lastSavedAt = '';
+    // 上次主动保存的方式：'file' 存成 zip / 'draft' 存为草稿 / '' 没有保存过
+    var lastSavedKind = '';
     /* 批处理：batch() 里连续做的一堆修改压成一步撤销 */
     var batchDepth = 0;
     var batchLabel = '';
@@ -1264,15 +1266,34 @@
       return results;
     }
 
-    function markSaved() {
+    /**
+     * 标记「已主动保存」。kind：'file' 存成 zip（默认，兼容旧调用）/ 'draft' 存为草稿。
+     * when 不给时取当前时间。
+     */
+    function markSaved(kind, when) {
       savedFingerprint = fingerprint(project);
       // 当前状态即保存点；它在撤销栈里的位置是「栈顶之上」
       savedStackIndex = null;
-      lastSavedAt = new Date().toISOString();
+      lastSavedAt = when || new Date().toISOString();
+      lastSavedKind = kind === 'draft' ? 'draft' : 'file';
       // 保存点必须是一个可以撤销回来的位置：断开输入合并，
       // 否则保存后的第一次输入会并进保存前的那一步，撤销不到保存点。
       lastCoalesceKey = null;
       emit({ label: '已保存', origin: 'io' });
+    }
+
+    /**
+     * 标记「当前内容还没有任何保存点」。
+     * 用于删掉当前草稿之后：编辑区内容还在，但已经不属于任何已保存的草稿或文件，
+     * 状态回到「已修改，尚未保存」，等用户下一次真正的改动再生成新的草稿。
+     */
+    function markUnsaved() {
+      savedFingerprint = '\u0000unsaved';
+      savedStackIndex = null;
+      lastSavedAt = '';
+      lastSavedKind = '';
+      lastCoalesceKey = null;
+      emit({ label: '草稿已删除', origin: 'io' });
     }
 
     /* ---------------- 页面与轴 ---------------- */
@@ -1534,7 +1555,9 @@
       savedStackIndex = null;
       // 未保存状态：保存点设成一个不可能出现的指纹，isDirty() 恒为真
       savedFingerprint = opts.unsaved ? '\u0000unsaved' : fingerprint(project);
-      lastSavedAt = opts.unsaved ? (opts.savedAt || '') : '';
+      lastSavedAt = opts.savedAt || '';
+      // 草稿恢复后即使还有未保存改动，也保留「上次存为草稿于」的时间供状态栏显示
+      lastSavedKind = opts.savedKind === 'draft' ? 'draft' : (opts.unsaved ? '' : 'file');
       emit({ label: '已载入项目', origin: 'io' });
       return result.warnings;
     }
@@ -1548,6 +1571,7 @@
       savedStackIndex = null;
       savedFingerprint = fingerprint(project);
       lastSavedAt = '';
+      lastSavedKind = '';
       emit({ label: '新建项目', origin: 'io' });
     }
 
@@ -1628,7 +1652,9 @@
       load: load,
       reset: reset,
       markSaved: markSaved,
+      markUnsaved: markUnsaved,
       get lastSavedAt() { return lastSavedAt; },
+      get lastSavedKind() { return lastSavedKind; },
       // 订阅
       subscribe: function (fn) { listeners.push(fn); }
     };

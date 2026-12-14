@@ -1,11 +1,22 @@
-/* 自动草稿：把未保存的改动写进浏览器本地存储，崩溃或误关页面后还能找回来。
+/* 草稿存储：把项目 JSON 写进浏览器本地存储（IndexedDB），崩溃或误关页面后能找回来。
  *
- * 存的是「项目的 JSON」，不存素材字节——素材动辄几十 MB，塞进 IndexedDB 会把
- * 浏览器拖死。恢复之后图片 / 视频仍按「未关联」处理，但文件名和说明都还在，
- * 右侧面板的「重新关联缺失素材」照常可用。
+ * 这里只管「存、取、删」；什么时候写、写哪一条、怎么恢复，都由 js/drafts.js 决定。
  *
- * 规则很简单：**草稿存在 == 有未保存的改动**。
- * 保存成功后立刻删掉草稿，所以启动时只要看到草稿就一定值得问一句。
+ * 每条草稿用稳定的 ID（key）做主键，改项目名、改文件名、另存为都不会换键——
+ * 旧版本拿「文件名 || 项目名」当主键，改一次标题就多出一条永远删不掉的旧记录，
+ * 保存时按 lastKey 只删得掉最近的那一条，这是 v0.6 修掉的 bug。
+ *
+ * 记录字段：
+ *   key        稳定 ID
+ *   title      项目名（列表显示用）
+ *   fileName   最近关联的 zip 文件名，可空
+ *   json       项目 JSON（只含文字、结构、素材记录，不含素材字节）
+ *   createdAt  创建时间
+ *   updatedAt  最后一次写入（自动或手动）
+ *   savedAt    最后一次主动保存的时间
+ *   savedKind  主动保存的方式：'draft' 存草稿 / 'file' 存了 zip / '' 没有
+ *   manual     是否被用户主动保存过（true 的草稿常驻列表，不自动删除）
+ *   dirty      自最后一次主动保存以来是否有改动
  *
  * file:// 下 Chrome / Edge 的 IndexedDB 可用且跨刷新持久（实测见 UX.md §4）。
  * 隐私模式或策略禁用时会静默降级：所有方法变成空操作，其余功能不受影响。
@@ -25,8 +36,6 @@
   var mutedMemory = false;
   /** 已经警告过存储不可用，别重复刷控制台 */
   var warned = false;
-  /** 最近一次写草稿用的键：保存后要按它删，避免项目名和文件名不一致时删错 */
-  var lastKey = '';
 
   function available() {
     return typeof global.indexedDB !== 'undefined' && global.indexedDB !== null;
@@ -101,64 +110,70 @@
     return null;
   }
 
-  /** 草稿的键：优先用项目文件路径，其次项目名，最后给一个默认值 */
-  function keyOf(store) {
-    var fileName = (TL.fsio && TL.fsio.fileName) || '';
-    var title = (store.project.meta && store.project.meta.title) || '';
-    return fileName || title || '未命名项目';
+  /** 新的草稿 ID（稳定，不再由标题或文件名派生） */
+  function newKey() {
+    return 'dr_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
   }
 
   /**
-   * 写一份草稿。返回 Promise<boolean>。
+   * 把库里的记录整理成当前格式。
+   * 旧版记录（以文件名 / 标题为键、没有 manual 字段）按「临时自动草稿」对待：
+   * 它们仍然可以在列表里看到、恢复、删除，不会因为升级而丢失。
+   */
+  function normalizeRecord(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    if (typeof raw.key !== 'string' || !raw.key) return null;
+    var updatedAt = typeof raw.updatedAt === 'string' && raw.updatedAt
+      ? raw.updatedAt : new Date(0).toISOString();
+    var manual = raw.manual === true;
+    var savedKind = raw.savedKind === 'file' || raw.savedKind === 'draft' ? raw.savedKind : '';
+    return {
+      key: raw.key,
+      title: typeof raw.title === 'string' && raw.title ? raw.title : '未命名项目',
+      fileName: typeof raw.fileName === 'string' ? raw.fileName : '',
+      json: typeof raw.json === 'string' ? raw.json : '',
+      createdAt: typeof raw.createdAt === 'string' && raw.createdAt ? raw.createdAt : updatedAt,
+      updatedAt: updatedAt,
+      savedAt: manual && typeof raw.savedAt === 'string' ? raw.savedAt : '',
+      savedKind: manual ? savedKind : '',
+      manual: manual,
+      dirty: typeof raw.dirty === 'boolean' ? raw.dirty : true
+    };
+  }
+
+  /**
+   * 写入一条草稿（同 key 覆盖）。返回 Promise<boolean>。
    * 只写 JSON，不含素材字节。
    */
-  function save(store) {
+  function put(record) {
     if (!available()) return Promise.resolve(false);
-    var project = store.project;
-    var record = {
-      key: keyOf(store),
-      json: store.serialize(),
-      title: project.meta.title || '未命名项目',
-      fileName: (TL.fsio && TL.fsio.fileName) || '',
-      savedAt: store.lastSavedAt || '',
-      updatedAt: new Date().toISOString()
-    };
-    lastKey = record.key;
+    var clean = normalizeRecord(record);
+    if (!clean) return Promise.resolve(false);
     return withStore('readwrite', function (objectStore) {
-      objectStore.put(record);
+      objectStore.put(clean);
       return true;
     }).catch(degrade);
   }
 
-  /** 保存成功后调用：把「刚才写的那份」和「当前这个项目对应的」都删掉 */
-  function discardCurrent(store) {
-    var keys = [];
-    if (lastKey) keys.push(lastKey);
-    var now = store ? keyOf(store) : '';
-    if (now && keys.indexOf(now) < 0) keys.push(now);
-    lastKey = '';
-    return Promise.all(keys.map(discard)).then(function () { return keys.length > 0; });
-  }
-
-  /** 删掉某个键的草稿（保存成功后调用） */
-  function discard(key) {
-    if (!available()) return Promise.resolve(false);
+  /** 删除一条草稿。返回 Promise<boolean>。 */
+  function remove(key) {
+    if (!available() || !key) return Promise.resolve(false);
     return withStore('readwrite', function (objectStore) {
       objectStore.delete(key);
       return true;
     }).catch(degrade);
   }
 
-  /** 读一份草稿；没有时返回 null */
-  function read(key) {
-    if (!available()) return Promise.resolve(null);
+  /** 读一条草稿；没有时返回 null */
+  function get(key) {
+    if (!available() || !key) return Promise.resolve(null);
     return withStore('readonly', function (objectStore) {
       var request = objectStore.get(key);
       var box = {};
       request.onsuccess = function () { box.value = request.result || null; };
       return box;
     }).then(function (box) {
-      return (box && box.value) || null;
+      return normalizeRecord(box && box.value);
     }).catch(degrade);
   }
 
@@ -172,8 +187,10 @@
       return box;
     }).then(function (box) {
       var all = (box && box.value) || [];
-      return all.sort(function (a, b) {
-        return String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+      return all.map(normalizeRecord).filter(Boolean).sort(function (a, b) {
+        var byTime = String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''));
+        if (byTime) return byTime;
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
       });
     }).catch(function (err) {
       degrade(err);
@@ -181,7 +198,7 @@
     });
   }
 
-  /** 清空所有草稿（新建项目时用，避免把别的项目也删掉时误伤） */
+  /** 清空所有草稿（测试与彻底重置时用） */
   function clearAll() {
     if (!available()) return Promise.resolve(false);
     return withStore('readwrite', function (objectStore) {
@@ -191,13 +208,14 @@
   }
 
   TL.draft = {
-    save: save,
-    read: read,
+    put: put,
+    get: get,
+    read: get,
+    remove: remove,
+    discard: remove,
     list: list,
-    discard: discard,
-    discardCurrent: discardCurrent,
     clearAll: clearAll,
-    keyOf: keyOf,
+    newKey: newKey,
     available: available,
     get muted() { return isMuted(); },
     setMuted: setMuted

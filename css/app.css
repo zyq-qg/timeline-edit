@@ -1086,6 +1086,63 @@ body.is-alt .node-card:focus-within > .node-edge > .node-toggle {
 .dialog-actions .btn { border-color: var(--line-strong); }
 .dialog-actions .btn-primary { border-color: var(--select); }
 
+/* 草稿列表 */
+.dialog-drafts { max-width: 640px; }
+.drafts-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.drafts-lead { margin: 0; flex: 1; min-width: 0; }
+.drafts-top .btn { flex: none; }
+.drafts-status { min-height: 18px; margin-top: 4px; font-size: 12.5px; color: var(--text-2); }
+.drafts-body { margin-top: 6px; max-height: 52vh; overflow-y: auto; }
+.drafts-empty {
+  padding: 18px 14px;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius);
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+.drafts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.draft-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.draft-item.is-current { border-color: var(--select); box-shadow: 0 0 0 1px var(--select); }
+.draft-main { min-width: 0; flex: 1; }
+.draft-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.draft-title {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.draft-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.draft-badge.is-manual { background: #e8f3ec; color: #22633d; }
+.draft-badge.is-temp { background: #fbf1dc; color: var(--warn); }
+.draft-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.draft-actions { display: flex; flex: none; gap: 4px; }
+.draft-actions .btn { border-color: var(--line-strong); }
+.drafts-foot { margin-top: 10px; line-height: 1.6; }
+
 /* 播放预览与图片放大查看 */
 .dialog-player { max-width: 720px; }
 .dialog-player.is-audio { max-width: 420px; }

@@ -22,6 +22,7 @@
     btnOpen: document.getElementById('btn-open'),
     btnSave: document.getElementById('btn-save'),
     btnSaveAs: document.getElementById('btn-save-as'),
+    btnDrafts: document.getElementById('btn-drafts'),
     btnUndo: document.getElementById('btn-undo'),
     btnRedo: document.getElementById('btn-redo'),
     btnSearch: document.getElementById('btn-search'),
@@ -183,10 +184,18 @@
       '本页 ' + page.axes.length + ' 条轴'
     ];
     if (missing) parts.push(missing + ' 个素材未关联');
-    parts.push(info.dirty ? '已修改，尚未保存' : '已保存');
-    // 上次存到文件的时刻：只给时间，不给日期，状态栏空间有限
+    // 上次主动保存的时刻：只给时间，不给日期，状态栏空间有限
     var savedAt = TL.formatTime(store.lastSavedAt);
-    if (savedAt) parts.push('上次保存于 ' + savedAt);
+    if (info.dirty) {
+      parts.push('已修改，尚未保存');
+      if (savedAt) parts.push((store.lastSavedKind === 'draft' ? '上次存为草稿于 ' : '上次保存于 ') + savedAt);
+    } else if (store.lastSavedKind === 'draft') {
+      parts.push('已保存为草稿');
+      if (savedAt) parts.push('草稿保存于 ' + savedAt);
+    } else {
+      parts.push('已保存');
+      if (savedAt) parts.push('上次保存于 ' + savedAt);
+    }
     if (TL.fsio.fileName) parts.push(TL.fsio.fileName);
     status.textContent = parts.join(' · ');
     status.classList.toggle('is-dirty', !!info.dirty);
@@ -396,92 +405,24 @@
   }
 
   /* ------------------------------------------------------------------ */
-  /* 自动草稿                                                            */
+  /* 草稿：具体逻辑在 js/drafts.js，这里只做接线                           */
   /* ------------------------------------------------------------------ */
 
-  var draftTimer = null;
-  /** 有没有一份还没写进去的改动（离开页面前要补写） */
-  var draftPending = false;
-
-  /** 立刻把当前内容写成草稿 */
-  function flushDraft() {
-    if (!draftPending) return Promise.resolve(false);
-    draftPending = false;
-    clearTimeout(draftTimer);
-    draftTimer = null;
-    return TL.draft.save(store);
-  }
-
-  /** 改动发生后调用：等输入停下来再写，避免每敲一个字都序列化一遍 */
-  function scheduleDraft() {
-    draftPending = true;
-    clearTimeout(draftTimer);
-    draftTimer = setTimeout(function () {
-      draftTimer = null;
-      flushDraft();
-    }, TL.DRAFT_DEBOUNCE_MS);
-  }
-
-  /** 保存成功：草稿已经没用了，删掉 */
+  /** 保存成功后：临时自动草稿删掉；已保存草稿保留并更新为「已存文件」 */
   function clearDraft() {
-    draftPending = false;
-    clearTimeout(draftTimer);
-    draftTimer = null;
-    return TL.draft.discardCurrent(store);
+    return TL.drafts.afterFileSave();
+  }
+
+  /** 新建 / 打开项目前：放弃当前改动（临时自动草稿清掉，已保存草稿保留） */
+  function abandonDrafts() {
+    return TL.drafts.abandonCurrent();
   }
 
   /**
    * 启动时看看有没有上次没存盘的草稿。
-   * 有就问一句：恢复 / 丢弃。用户选过「本次会话不再提示」时只在状态栏提一句。
    */
   function restoreDraft() {
-    return TL.draft.list().then(function (records) {
-      if (!records.length) return null;
-      var record = records[0];
-      var when = TL.formatTime(record.updatedAt, true);
-      var name = record.title || '未命名项目';
-
-      function apply() {
-        store.load(JSON.parse(record.json), { unsaved: true, savedAt: record.savedAt });
-        if (record.fileName) TL.fsio.adoptFileName(record.fileName);
-        var missing = TL.assets.missing(store.project).length;
-        TL.ui.toast('已恢复草稿「' + name + '」' +
-          (missing ? '；' + missing + ' 个素材需要重新关联' : ''), missing ? 'warn' : '');
-        return null;
-      }
-
-      if (TL.draft.muted) {
-        // 用户选了不再提示：直接恢复，别丢东西
-        return apply();
-      }
-
-      var muteBox = TL.h('input', { type: 'checkbox' });
-      return TL.ui.dialog({
-        title: '恢复上次的草稿？',
-        content: [
-          TL.h('p', { class: 'dialog-text' },
-            '发现「' + name + '」有一份没保存到文件的改动，最后修改于 ' + when + '。'),
-          TL.h('p', { class: 'dialog-hint' },
-            '草稿只存了文字和结构，图片 / 视频需要重新关联。'),
-          TL.h('label', { class: 'check' }, [muteBox, TL.h('span', null, '本次会话不再提示')])
-        ],
-        actions: [
-          { label: '丢弃草稿', value: 'discard' },
-          { label: '恢复', value: 'restore', primary: true }
-        ],
-        dismissValue: 'discard'
-      }).then(function (choice) {
-        if (muteBox.checked) TL.draft.setMuted(true);
-        if (choice === 'restore') return apply();
-        return TL.draft.discard(record.key).then(function () {
-          TL.ui.toast('已丢弃那份草稿');
-          return null;
-        });
-      });
-    }).catch(function (err) {
-      console.warn('读取草稿失败：', err && err.message);
-      return null;
-    });
+    return TL.drafts.restoreOnStart();
   }
 
   var actions = TL.actions = {
@@ -494,23 +435,27 @@
     newProject: function () {
       return confirmDiscard('新建项目').then(function (ok) {
         if (!ok) return null;
-        // 用户已经明确放弃这些改动了，草稿也一并清掉，
-        // 否则下次启动还会问「要恢复上次的草稿吗」，等于没放弃。
-        clearDraft();
-        TL.fsio.reset();
-        store.reset();
-        TL.ui.toast('已新建空白项目');
-        return null;
+        // 用户已经明确放弃这些改动了：临时自动草稿清掉，已保存的草稿一律保留
+        return abandonDrafts().then(function () {
+          TL.fsio.reset();
+          store.reset();
+          TL.drafts.resetSession();
+          TL.ui.toast('已新建空白项目');
+          return null;
+        });
       });
     },
 
     open: function () {
       return confirmDiscard('打开别的项目').then(function (ok) {
         if (!ok) return null;
-        clearDraft();
         return TL.fsio.open(store).then(function (result) {
-          if (result) actions.announceLoad(result);
-          return null;
+          // 文件真的打开之后才放弃旧会话的临时草稿：用户取消选文件时什么都不该丢
+          return abandonDrafts().then(function () {
+            TL.drafts.resetSession();
+            if (result) actions.announceLoad(result);
+            return null;
+          });
         }).catch(function (err) {
           if (!isAbort(err)) reportError('打开失败', err);
           return null;
@@ -521,10 +466,12 @@
     openFile: function (file) {
       return confirmDiscard('打开别的项目').then(function (ok) {
         if (!ok) return null;
-        clearDraft();
         return TL.fsio.openFile(store, file).then(function (result) {
-          actions.announceLoad(result);
-          return null;
+          return abandonDrafts().then(function () {
+            TL.drafts.resetSession();
+            actions.announceLoad(result);
+            return null;
+          });
         }).catch(function (err) { return reportError('打开失败', err); });
       });
     },
@@ -542,16 +489,28 @@
       return Promise.resolve();
     },
 
+    /** 存成 zip 文件（写回原文件或下载）。草稿由 TL.drafts.afterFileSave() 配合处理。 */
     save: function () {
       return TL.fsio.save(store).then(function (result) {
-        store.markSaved();
-        clearDraft();
-        actions.announceSave(result);
-        return null;
+        store.markSaved('file');
+        return clearDraft().then(function () {
+          actions.announceSave(result);
+          return null;
+        });
       }).catch(function (err) {
         if (!isAbort(err)) reportError('保存失败', err);
         return null;
       });
+    },
+
+    /** 主动把当前项目存为草稿：不打包、不下载，只写浏览器本地存储 */
+    saveDraft: function () {
+      return TL.drafts.saveManual().then(function () { return null; });
+    },
+
+    /** 打开草稿列表 */
+    openDrafts: function () {
+      return TL.drafts.openList();
     },
 
     saveAs: function () {
@@ -580,10 +539,11 @@
         if (!choice) return null;
         if (choice === 'embed') store.embedPathAssets(linkedPath);
         return TL.fsio.saveAs(store).then(function (result) {
-          store.markSaved();
-          clearDraft();
-          actions.announceSave(result);
-          return null;
+          store.markSaved('file');
+          return clearDraft().then(function () {
+            actions.announceSave(result);
+            return null;
+          });
         }).catch(function (err) {
           if (!isAbort(err)) reportError('保存失败', err);
           return null;
@@ -931,6 +891,7 @@
   els.btnOpen.addEventListener('click', actions.open);
   els.btnSave.addEventListener('click', actions.save);
   els.btnSaveAs.addEventListener('click', actions.saveAs);
+  els.btnDrafts.addEventListener('click', actions.openDrafts);
   els.btnUndo.addEventListener('click', doUndo);
   els.btnRedo.addEventListener('click', doRedo);
   els.btnSearch.addEventListener('click', function () { TL.search.toggle(); });
@@ -1044,6 +1005,7 @@
       return;
     }
     if (mod && key === 'o') { event.preventDefault(); actions.open(); return; }
+    if (mod && event.shiftKey && key === 'd') { event.preventDefault(); actions.openDrafts(); return; }
     if (mod && key === 'p') { event.preventDefault(); actions.openPrint(); return; }
     if (mod && key === 'n') { event.preventDefault(); actions.newProject(); return; }
 
@@ -1189,7 +1151,7 @@
   // 关页面前提醒未保存的修改
   window.addEventListener('beforeunload', function (event) {
     // 先把还没落盘的草稿补写出去：IndexedDB 的写入在页面卸载后仍会完成
-    flushDraft();
+    TL.drafts.flush();
     if (!store.isDirty()) return;
     event.preventDefault();
     event.returnValue = '';
@@ -1198,9 +1160,9 @@
   /* 切到后台 / 页面被隐藏时立刻落盘。
      这两个时机比 beforeunload 可靠：移动端和浏览器崩溃前往往只触发这里。 */
   document.addEventListener('visibilitychange', function () {
-    if (document.visibilityState === 'hidden') flushDraft();
+    if (document.visibilityState === 'hidden') TL.drafts.flush();
   });
-  window.addEventListener('pagehide', function () { flushDraft(); });
+  window.addEventListener('pagehide', function () { TL.drafts.flush(); });
 
   // 浏览器菜单里的打印：保证打印区域里一定有内容。
   // 菜单打印不会触发页面里的快捷键分支，所以这里直接按当前范围生成。
@@ -1223,14 +1185,19 @@
   });
   store.subscribe(function (info) {
     render(info);
-    // 载入 / 新建 / 保存这几步自己管草稿（保存会清掉），其余改动按需落盘
+    // 载入 / 新建 / 保存 / 删除当前草稿这几步自己管草稿，其余改动按需落盘
     if (info.origin === 'io') return;
-    // 撤销回到「和文件一致」的状态时，草稿也没用了，删掉免得下次开机白问一句
-    if (!info.dirty) { clearDraft(); return; }
-    scheduleDraft();
+    // 撤销回到「和文件一致」的状态时，草稿也没用了，取消待写的自动草稿
+    if (!info.dirty) { TL.drafts.settled(); return; }
+    // 只是选中、切视图、折叠展开，不算内容改动：不触发自动写。
+    // 尤其删掉当前草稿后，点一下画布不该马上又生成一份草稿。
+    if (info.origin === 'select' || info.transient) return;
+    TL.drafts.schedule();
   });
   render();
 
+  // 自动草稿的接线在文件末尾（依赖 TL.drafts）
+  TL.drafts.init(store);
   // 启动时先看有没有上次没存盘的草稿；读不到就当作没有，不影响正常使用
   restoreDraft();
 })(window);
