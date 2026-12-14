@@ -540,6 +540,18 @@
       selection.axisId = null;
     }
 
+    /**
+     * 新增节点后把它的位置报到界面，让画布滚过去。
+     * 不这样做的话，在长轴末尾新增的节点会落在视口外，用户看不到自己刚建的东西。
+     * 用 setTimeout(0) 是因为 commit 内部的 emit 已经触发了重绘，
+     * 这里要等 DOM 建好之后再发，否则监听器还查不到那张卡片。
+     */
+    function announceNewNode(nodeId) {
+      setTimeout(function () {
+        TL.bus.emit('focus-node', { nodeId: nodeId });
+      }, 0);
+    }
+
     /** 在 refId 之后插入同级节点 */
     function addSibling(refId) {
       var loc = locate(refId);
@@ -549,6 +561,7 @@
         insertNode(node, loc.list, loc.index + 1);
         if (loc.parentId) project.nodes[loc.parentId].collapsed = false;
       });
+      announceNewNode(node.id);
       return node.id;
     }
 
@@ -561,6 +574,7 @@
         insertNode(node, loc.list, loc.index);
         if (loc.parentId) project.nodes[loc.parentId].collapsed = false;
       });
+      announceNewNode(node.id);
       return node.id;
     }
 
@@ -572,6 +586,7 @@
       commit('新增节点', function () {
         insertNode(node, found.axis.nodes, found.axis.nodes.length);
       });
+      announceNewNode(node.id);
       return node.id;
     }
 
@@ -584,6 +599,7 @@
         insertNode(node, parent.children, parent.children.length);
         parent.collapsed = false;
       });
+      announceNewNode(node.id);
       return node.id;
     }
 

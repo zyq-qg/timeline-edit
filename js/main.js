@@ -24,6 +24,7 @@
     btnSaveAs: document.getElementById('btn-save-as'),
     btnUndo: document.getElementById('btn-undo'),
     btnRedo: document.getElementById('btn-redo'),
+    btnSearch: document.getElementById('btn-search'),
     btnVertical: document.getElementById('btn-vertical'),
     btnHorizontal: document.getElementById('btn-horizontal'),
     selConnector: document.getElementById('sel-connector'),
@@ -518,6 +519,62 @@
       return null;
     },
 
+    /**
+     * 把选中的节点在同级列表里挪 delta 位（-1 上移，+1 下移）。
+     * 多选时整批移动，整批保持相对顺序。
+     * 到边界时不动，给一句提示，别让用户以为按键没反应。
+     */
+    moveSelected: function (delta) {
+      var ids = selectionIds();
+      if (!ids.length) return false;
+
+      // 只取最外层：选中的节点里若有别人的祖先，跟着祖先一起走就行
+      var tops = ids.filter(function (id) {
+        return !ids.some(function (other) {
+          return other !== id && store.isInside(id, other);
+        });
+      });
+      var loc = store.locate(tops[0]);
+      if (!loc) return false;
+
+      // 整批在同一个容器里才能按「同级挪一位」处理
+      var sameContainer = tops.every(function (id) {
+        var l = store.locate(id);
+        return l && l.list === loc.list;
+      });
+      if (!sameContainer) {
+        TL.ui.toast('选中的节点不在同一个位置，没法整批上下移', 'warn');
+        return false;
+      }
+
+      var from = Math.min.apply(null, tops.map(function (id) {
+        return store.locate(id).index;
+      }));
+      var to = Math.max.apply(null, tops.map(function (id) {
+        return store.locate(id).index;
+      }));
+      if (delta < 0 && from === 0) {
+        TL.ui.toast('已经在最前面了');
+        return false;
+      }
+      if (delta > 0 && to === loc.list.length - 1) {
+        TL.ui.toast('已经在最后面了');
+        return false;
+      }
+
+      var containerId = loc.parentId || loc.axisId;
+      // 往前挪：插在「第一个被选中项的前一位」，即 from - 1。
+      // 往后挪：目标是「最后一位的后一位」，但 moveNodes 会把插入点里
+      // 位于它之前的被移动项减掉（见 store.moveNodes 的下标换算），
+      // 所以这里要传 to + 2，减完正好落在 to + 1。
+      var index = delta < 0 ? from - 1 : to + 2;
+      var moved = store.moveNodes(tops, containerId, index);
+      if (moved) {
+        TL.bus.emit('focus-node', { nodeId: store.selection.nodeId });
+      }
+      return moved;
+    },
+
     copy: function () {
       var ids = selectionIds();
       if (!ids.length) { TL.ui.toast('先选中要复制的节点'); return; }
@@ -713,6 +770,7 @@
   els.btnSaveAs.addEventListener('click', actions.saveAs);
   els.btnUndo.addEventListener('click', doUndo);
   els.btnRedo.addEventListener('click', doRedo);
+  els.btnSearch.addEventListener('click', function () { TL.search.toggle(); });
   els.btnVertical.addEventListener('click', function () { store.setView('vertical'); });
   els.btnHorizontal.addEventListener('click', function () { store.setView('horizontal'); });
   els.selConnector.addEventListener('change', function () {
@@ -773,7 +831,8 @@
   }
 
   document.addEventListener('keydown', function (event) {
-    if (TL.ui.openCount > 0 || TL.player.isOpen) return;
+    // 弹窗、媒体预览、搜索面板打开时，快捷键归它们自己管
+    if (TL.ui.openCount > 0 || TL.player.isOpen || TL.search.isOpen) return;
     var mod = event.ctrlKey || event.metaKey;
     var key = event.key.toLowerCase();
 
@@ -793,6 +852,15 @@
     if (mod && key === 'o') { event.preventDefault(); actions.open(); return; }
     if (mod && key === 'p') { event.preventDefault(); actions.openPrint(); return; }
     if (mod && key === 'n') { event.preventDefault(); actions.newProject(); return; }
+
+    // Ctrl+K 打开搜索；Ctrl+F 被浏览器占着做原生查找，也拉过来——
+    // 原生查找不会切页、不会展开祖先，搜到了也用不上
+    if (mod && key === 'k') { event.preventDefault(); TL.search.toggle(); return; }
+    if (mod && key === 'f') {
+      event.preventDefault();
+      TL.search.open();
+      return;
+    }
 
     if (inField(event)) return;   // 输入框里交给浏览器自己处理
 
@@ -822,6 +890,18 @@
       if (nodeId || store.selection.axisId) store.select(null);
       return;
     }
+
+    // Alt+↑ / Alt+↓：在同级列表里挪一位。
+    // Alt 在本项目里已经是修饰键（加号、滚轮），这里沿用同一套手感；
+    // 浏览器的前进 / 后退是 Alt+←/→，不冲突。
+    if (event.altKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault();
+      if (nodeId && store.findNode(nodeId)) {
+        actions.moveSelected(event.key === 'ArrowUp' ? -1 : 1);
+      }
+      return;
+    }
+
     if (!nodeId || !store.findNode(nodeId)) return;
 
     // 焦点在按钮 / 链接上：这几个键归控件自己用

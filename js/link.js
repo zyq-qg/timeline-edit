@@ -44,6 +44,41 @@
     return link.target;
   }
 
+  /**
+   * 把某个节点带到眼前：切页 → 展开沿途折叠的祖先 → 选中 → 滚进视野。
+   * 节点链接、搜索结果都走这一套，避免两处逻辑各写一遍又慢慢长歪。
+   * 返回 false 表示节点不存在。
+   */
+  function gotoNode(store, nodeId, opts) {
+    opts = opts || {};
+    if (!store.findNode(nodeId)) return false;
+    var loc = store.locate(nodeId);
+    if (loc) {
+      var found = store.findAxis(loc.axisId);
+      // 目标在别的页面上时先切过去。findAxis 返回的是 {page, axis, index}，
+      // 没有 kind 字段，判断要落在 found.page 上。
+      if (found && found.page.id !== store.project.settings.activePage) {
+        store.setActivePage(found.page.id);
+      }
+    }
+    // 把沿途折叠的祖先展开，否则看不见目标
+    var changed = false;
+    var cursor = loc ? loc.parentId : null;
+    while (cursor && store.findNode(cursor)) {
+      if (store.findNode(cursor).collapsed) {
+        store.toggleCollapse(cursor);
+        changed = true;
+      }
+      var parentLoc = store.locate(cursor);
+      cursor = parentLoc ? parentLoc.parentId : null;
+    }
+    store.select(nodeId);
+    if (changed || loc) {
+      TL.bus.emit('focus-node', { nodeId: nodeId, from: opts.from || null });
+    }
+    return true;
+  }
+
   /** 跳到链接指向的地方 */
   function follow(store, link, fromNodeId) {
     if (link.type === 'web') {
@@ -82,34 +117,8 @@
     }
 
     if (link.type === 'node') {
-      var node = store.findNode(link.target);
-      if (!node) {
+      if (!gotoNode(store, link.target, { from: fromNodeId })) {
         TL.ui.toast('链接指向的节点已不存在', 'warn');
-        return;
-      }
-      var loc = store.locate(link.target);
-      if (loc) {
-        var found = store.findAxis(loc.axisId);
-        // 目标在别的页面上时先切过去。findAxis 返回的是 {page, axis, index}，
-        // 没有 kind 字段，判断要落在 found.page 上。
-        if (found && found.page.id !== store.project.settings.activePage) {
-          store.setActivePage(found.page.id);
-        }
-      }
-      // 把沿途折叠的祖先展开，否则看不见目标
-      var changed = false;
-      var cursor = loc ? loc.parentId : null;
-      while (cursor && store.findNode(cursor)) {
-        if (store.findNode(cursor).collapsed) {
-          store.toggleCollapse(cursor);
-          changed = true;
-        }
-        var parentLoc = store.locate(cursor);
-        cursor = parentLoc ? parentLoc.parentId : null;
-      }
-      store.select(link.target);
-      if (changed || loc) {
-        TL.bus.emit('focus-node', { nodeId: link.target, from: fromNodeId });
       }
       return;
     }
@@ -157,6 +166,7 @@
   TL.links = {
     describe: describe,
     follow: follow,
+    gotoNode: gotoNode,
     nodePath: nodePath,
     typeOptions: typeOptions
   };
