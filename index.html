@@ -35,6 +35,14 @@
         <select id="sel-connector" class="select"></select>
       </label>
     </div>
+    <div class="topbar-group">
+      <span class="seg" role="group" aria-label="缩放">
+        <button class="seg-btn" type="button" id="btn-zoom-out" title="缩小（Ctrl+-）">－</button>
+        <button class="seg-btn seg-value" type="button" id="btn-zoom-reset" title="恢复 100%（Ctrl+0）">100%</button>
+        <button class="seg-btn" type="button" id="btn-zoom-in" title="放大（Ctrl+=）">＋</button>
+      </span>
+      <button class="btn" type="button" id="btn-zoom-fit" title="缩到刚好铺满窗口">适应窗口</button>
+    </div>
     <div class="topbar-group topbar-end">
       <button class="btn btn-primary" type="button" id="btn-print" title="生成打印视图（Ctrl+P）">打印视图</button>
     </div>
@@ -43,7 +51,7 @@
   <nav class="page-tabs" id="page-tabs" aria-label="页面"></nav>
 
   <main class="workspace">
-    <section class="canvas" id="canvas" aria-label="时间轴画布"></section>
+    <section class="canvas" id="canvas" role="tree" aria-label="时间轴画布" tabindex="0"></section>
     <aside class="panel" id="panel" aria-label="属性"></aside>
   </main>
 
@@ -78,6 +86,7 @@
   <script src="js/draft.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/search.js"></script>
+  <script src="js/zoom.js"></script>
   <script src="js/view-common.js"></script>
   <script src="js/view-vertical.js"></script>
   <script src="js/view-horizontal.js"></script>

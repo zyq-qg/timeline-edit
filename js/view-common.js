@@ -211,6 +211,9 @@
     var selected = selection.nodeIds.indexOf(nodeId) >= 0;
     var primary = selection.nodeId === nodeId;
 
+    // 读屏用的名字：标题 + 时刻，空标题也有话说
+    var label = (node.title || '未命名节点') + (node.time ? '，' + node.time : '');
+
     var title = TL.h('div', {
       class: 'node-title' + (node.title ? '' : ' is-empty'),
       title: '双击改名',
@@ -223,6 +226,12 @@
     var card = TL.h('div', {
       class: 'node-card' + (selected ? ' is-selected' : '') + (primary ? ' is-primary' : ''),
       draggable: true,
+      // roving tabindex：只有主选中项能 Tab 到，其余是 -1。
+      // 否则 500 个节点就是 500 个 tab 停靠点，键盘反而更没法用。
+      tabindex: primary ? '0' : '-1',
+      role: 'treeitem',
+      'aria-label': label,
+      'aria-selected': selected ? 'true' : 'false',
       dataset: { nodeId: nodeId },
       onmousedown: function (event) {
         // 双击的第二下不要选中文字：标题马上要换成输入框

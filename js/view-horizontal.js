@@ -7,7 +7,6 @@
 
   function render(store, root) {
     var page = store.activePage();
-    TL.clear(root);
     root.dataset.orientation = 'horizontal';
 
     var wrap = TL.h('div', { class: 'axes axes-horizontal' });
@@ -20,7 +19,10 @@
       title: '在当前页面增加一条同级时间轴',
       onclick: function () { store.addAxis(page.id); }
     }, '＋ 时间轴'));
-    root.appendChild(wrap);
+
+    TL.zoom.install(root);
+    TL.zoom.host().appendChild(wrap);
+    TL.zoom.refresh();
   }
 
   TL.viewHorizontal = { render: render };

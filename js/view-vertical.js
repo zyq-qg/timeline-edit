@@ -7,7 +7,6 @@
 
   function render(store, root) {
     var page = store.activePage();
-    TL.clear(root);
     root.dataset.orientation = 'vertical';
 
     var wrap = TL.h('div', { class: 'axes axes-vertical' });
@@ -20,7 +19,11 @@
       title: '在当前页面增加一条同级时间轴',
       onclick: function () { store.addAxis(page.id); }
     }, '＋ 时间轴'));
-    root.appendChild(wrap);
+
+    // 内容放进缩放层，由 zoom 模块负责 transform 与滚动范围
+    TL.zoom.install(root);
+    TL.zoom.host().appendChild(wrap);
+    TL.zoom.refresh();
   }
 
   TL.viewVertical = { render: render };

@@ -213,6 +213,18 @@ button:disabled { cursor: default; opacity: 0.4; }
   padding: 28px 36px 48px;
 }
 
+/* 缩放三层：sizer 撑出滚动范围，stage 负责 transform。
+   sizer 的尺寸由 js/zoom.js 按「内容尺寸 × 比例」算出，见那里的说明。 */
+.canvas-sizer {
+  position: relative;
+  width: max-content;
+  height: max-content;
+}
+.canvas-stage {
+  transform-origin: 0 0;
+  width: max-content;
+}
+
 .panel {
   width: 316px;
   flex: none;
@@ -452,6 +464,18 @@ button:disabled { cursor: default; opacity: 0.4; }
 /* 多选时只有最后一个点中的节点用实线框，其余用细框 */
 .node-card.is-primary { border-color: var(--select); }
 .node-card.dragging { opacity: 0.4; }
+
+/* 键盘焦点：和「选中」区分开——选中是点了它，焦点是现在按键会作用到它。
+   两者经常同时出现，所以焦点用外圈，别把选中框盖掉。 */
+.node-card:focus { outline: none; }
+.node-card:focus-visible {
+  outline: 2px solid var(--select);
+  outline-offset: 2px;
+}
+
+/* 画布本身拿到焦点（还没选中任何节点时）也给个提示 */
+.canvas:focus-visible { outline: none; }
+.canvas:focus-visible .axis-body:first-child { box-shadow: none; }
 
 .node-title {
   font-weight: 600;

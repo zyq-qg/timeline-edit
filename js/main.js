@@ -28,6 +28,10 @@
     btnVertical: document.getElementById('btn-vertical'),
     btnHorizontal: document.getElementById('btn-horizontal'),
     selConnector: document.getElementById('sel-connector'),
+    btnZoomOut: document.getElementById('btn-zoom-out'),
+    btnZoomIn: document.getElementById('btn-zoom-in'),
+    btnZoomReset: document.getElementById('btn-zoom-reset'),
+    btnZoomFit: document.getElementById('btn-zoom-fit'),
     btnPrint: document.getElementById('btn-print'),
     btnPrintBack: document.getElementById('btn-print-back'),
     btnPrintPng: document.getElementById('btn-print-png'),
@@ -194,6 +198,17 @@
     } else {
       TL.viewVertical.render(store, canvas);
     }
+    syncZoomLabel();
+  }
+
+  /** 顶栏的百分比跟着实际缩放走 */
+  function syncZoomLabel() {
+    if (!els.btnZoomReset) return;
+    var percent = Math.round(TL.zoom.get() * 100);
+    els.btnZoomReset.textContent = percent + '%';
+    els.btnZoomReset.title = percent === 100
+      ? '当前 100%（Ctrl+0 恢复）'
+      : '当前 ' + percent + '%，点一下恢复 100%（Ctrl+0）';
   }
 
   var lastInfo = {
@@ -588,6 +603,45 @@
       return moved;
     },
 
+    /**
+     * 键盘导航：按页面显示顺序移动选中。
+     * ↑ / ↓ 走前后一个，Home / End 到首尾。
+     * 只动选中，不改数据，所以不进撤销栈。
+     */
+    navigate: function (key) {
+      var order = store.pageOrder();
+      if (!order.length) return false;
+      var current = store.selection.nodeId;
+      var at = order.indexOf(current);
+
+      var next;
+      if (key === 'Home') {
+        next = order[0];
+      } else if (key === 'End') {
+        next = order[order.length - 1];
+      } else if (at < 0) {
+        // 还没选中任何节点：从第一个开始
+        next = order[0];
+      } else {
+        var step = key === 'ArrowUp' ? -1 : 1;
+        var to = at + step;
+        if (to < 0 || to >= order.length) {
+          TL.ui.toast(step < 0 ? '已经是第一个节点了' : '已经是最后一个节点了');
+          return false;
+        }
+        next = order[to];
+      }
+
+      store.select(next);
+      // 选中变了就把焦点交给那张卡片，后续按键才能继续走导航
+      var card = canvas.querySelector('li.node[data-node-id="' + next + '"] .node-card');
+      if (card) {
+        card.focus({ preventScroll: true });
+        if (card.scrollIntoView) card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      }
+      return true;
+    },
+
     copy: function () {
       var ids = selectionIds();
       if (!ids.length) { TL.ui.toast('先选中要复制的节点'); return; }
@@ -784,6 +838,10 @@
   els.btnUndo.addEventListener('click', doUndo);
   els.btnRedo.addEventListener('click', doRedo);
   els.btnSearch.addEventListener('click', function () { TL.search.toggle(); });
+  els.btnZoomIn.addEventListener('click', function () { TL.zoom.zoomIn(); });
+  els.btnZoomOut.addEventListener('click', function () { TL.zoom.zoomOut(); });
+  els.btnZoomReset.addEventListener('click', function () { TL.zoom.reset(); });
+  els.btnZoomFit.addEventListener('click', function () { TL.zoom.fit(); });
   els.btnVertical.addEventListener('click', function () { store.setView('vertical'); });
   els.btnHorizontal.addEventListener('click', function () { store.setView('horizontal'); });
   els.selConnector.addEventListener('change', function () {
@@ -843,6 +901,21 @@
     return false;
   }
 
+  /** 这几个键用于在画布上移动选中 */
+  function isCanvasNavKey(key) {
+    return key === 'ArrowUp' || key === 'ArrowDown' || key === 'Home' || key === 'End';
+  }
+
+  /**
+   * 方向键导航的生效范围：焦点在画布内，或者干脆在 body 上（没点过任何控件）。
+   * 焦点在顶栏 / 面板 / 弹窗里时不该抢它们的方向键。
+   */
+  function canvasHasFocus() {
+    var active = document.activeElement;
+    if (!active || active === document.body) return true;
+    return canvas.contains(active);
+  }
+
   document.addEventListener('keydown', function (event) {
     // 弹窗、媒体预览、搜索面板打开时，快捷键归它们自己管
     if (TL.ui.openCount > 0 || TL.player.isOpen || TL.search.isOpen) return;
@@ -874,6 +947,11 @@
       TL.search.open();
       return;
     }
+
+    // 缩放：接管浏览器的整页缩放，改成只缩放画布
+    if (mod && (key === '=' || key === '+')) { event.preventDefault(); TL.zoom.zoomIn(); return; }
+    if (mod && key === '-') { event.preventDefault(); TL.zoom.zoomOut(); return; }
+    if (mod && key === '0') { event.preventDefault(); TL.zoom.reset(); return; }
 
     if (inField(event)) return;   // 输入框里交给浏览器自己处理
 
@@ -912,6 +990,14 @@
       if (nodeId && store.findNode(nodeId)) {
         actions.moveSelected(event.key === 'ArrowUp' ? -1 : 1);
       }
+      return;
+    }
+
+    // ↑ / ↓ / Home / End：在画布上按显示顺序移动选中（键盘可达性）。
+    // 只在焦点位于画布内或页面本身时接管，免得抢走输入框和按钮的方向键。
+    if (!event.altKey && !mod && isCanvasNavKey(event.key) && canvasHasFocus()) {
+      event.preventDefault();
+      actions.navigate(event.key);
       return;
     }
 
@@ -1026,6 +1112,13 @@
 
   TL.dnd.install(canvas, store);
   links = TL.connectors.install(canvas, store);
+  // 缩放变化后要重画连接线：SVG 的坐标是未缩放单位，比例变了就得重新换算
+  TL.zoom.install(canvas, {
+    onChange: function () {
+      syncZoomLabel();
+      if (links) links.schedule();
+    }
+  });
   store.subscribe(function (info) {
     render(info);
     // 载入 / 新建 / 保存这几步自己管草稿（保存会清掉），其余改动按需落盘

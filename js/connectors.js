@@ -85,8 +85,15 @@
       return null;
     }
 
-    /** 画一条时间轴内的全部连接线。ox/oy 是 SVG 画布左上角在视口中的位置。 */
-    function drawAxis(axisEl, vertical, style, ox, oy) {
+    /**
+     * 画一条时间轴内的全部连接线。
+     * ox/oy 是 SVG 画布左上角在视口中的位置，scale 是画布当前的缩放比例。
+     *
+     * 卡片位置来自 getBoundingClientRect，拿到的是**缩放后**的屏幕坐标；
+     * SVG 的坐标系是它自己的用户单位，不跟着 CSS transform 变。
+     * 所以要把距离除以 scale，换算回未缩放的坐标。
+     */
+    function drawAxis(axisEl, vertical, style, ox, oy, scale) {
       var lists = axisEl.querySelectorAll('.node-children');
       Array.prototype.forEach.call(lists, function (list) {
         var parentLi = list.parentNode;
@@ -94,16 +101,16 @@
         if (!parentCard) return;
         var color = parentLi.style.getPropertyValue('--branch').trim() || '#cccccc';
         var pr = parentCard.getBoundingClientRect();
-        var x1 = (vertical ? pr.right : pr.left + pr.width / 2) - ox;
-        var y1 = (vertical ? pr.top + pr.height / 2 : pr.bottom) - oy;
+        var x1 = ((vertical ? pr.right : pr.left + pr.width / 2) - ox) / scale;
+        var y1 = ((vertical ? pr.top + pr.height / 2 : pr.bottom) - oy) / scale;
 
         Array.prototype.forEach.call(list.children, function (li) {
           if (!li.classList.contains('node')) return;
           var card = cardOf(li);
           if (!card) return;
           var cr = card.getBoundingClientRect();
-          var x2 = (vertical ? cr.left : cr.left + cr.width / 2) - ox;
-          var y2 = (vertical ? cr.top + cr.height / 2 : cr.top) - oy;
+          var x2 = ((vertical ? cr.left : cr.left + cr.width / 2) - ox) / scale;
+          var y2 = ((vertical ? cr.top + cr.height / 2 : cr.top) - oy) / scale;
           svg.appendChild(svgEl('path', {
             class: 'link',
             d: buildPath(style, x1, y1, x2, y2, vertical),
@@ -124,13 +131,16 @@
       var style = TL.connectorStyle(store.project.settings.connector);
       // getBoundingClientRect 给的是视口坐标，SVG 的坐标系从画布左上角算起，要减掉偏移
       var base = host.getBoundingClientRect();
+      // 画布可能被缩放过：屏幕上的 1px 只对应 SVG 里的 1/scale 个单位
+      var scale = (TL.zoom && TL.zoom.get()) || 1;
 
       Array.prototype.forEach.call(host.querySelectorAll('.axis'), function (axisEl) {
-        drawAxis(axisEl, vertical, style, base.left, base.top);
+        drawAxis(axisEl, vertical, style, base.left, base.top, scale);
       });
 
-      svg.setAttribute('width', Math.ceil(base.width));
-      svg.setAttribute('height', Math.ceil(base.height));
+      // SVG 自己的尺寸用未缩放的布局尺寸，它会被 stage 的 transform 一起缩放
+      svg.setAttribute('width', Math.ceil(host.offsetWidth));
+      svg.setAttribute('height', Math.ceil(host.offsetHeight));
     }
 
     function schedule() {

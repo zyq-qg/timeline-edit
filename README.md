@@ -30,6 +30,10 @@
 | 左右滚动 | 按住 Alt 滚动滚轮；滚到头也不会改成上下滚 |
 | 撤销 / 重做 | Ctrl+Z / Ctrl+Y |
 | 撤销刚才那一步 | 提示条上的「撤销」按钮（删节点、删时间轴后会停留几秒） |
+| 搜索节点 | Ctrl+K（或 Ctrl+F）：按标题、正文、时刻、链接文字搜，回车跳过去 |
+| 上下挪节点 | 选中后 Alt+↑ / Alt+↓，在同级里换位置 |
+| 在节点间移动 | ↑ / ↓，Home / End 到首尾 |
+| 缩放画布 | Ctrl+= 放大、Ctrl+- 缩小、Ctrl+0 回到 100%；顶栏还有「适应窗口」 |
 | 保存 | Ctrl+S（写回原文件）；另存为 Ctrl+Shift+S |
 | 打开旧项目 | Ctrl+O，或把 `.zip` 拖进窗口 |
 | 输出 | 顶栏「打印视图」→ 选范围 → 「打印 / 存为 PDF」或「导出 PNG」 |
@@ -91,6 +95,8 @@ js/assets.js        素材导入与两种存法
 js/fsio.js          打开 / 保存 / 另存为
 js/draft.js         自动草稿（IndexedDB）与崩溃恢复
 js/ui.js            弹窗与提示
+js/search.js        搜索定位（Ctrl+K）
+js/zoom.js          画布缩放
 js/view-common.js   节点与时间轴的公共渲染
 js/view-vertical.js 纵向视图
 js/view-horizontal.js 横向视图
@@ -117,6 +123,7 @@ UX.md               交互体验复测报告（实测记录 + 改进建议）
 node tests/run.js       # 底层模块单元测试，不需要浏览器
 node tests/browser.js   # 用无头 Chrome 跑完整流程，截图输出到 tests/shots/
 node tests/browser-ux.js # 交互体验回归：快捷键、删除保护、自动草稿
+node tests/browser-p1.js # P1 回归：搜索、键盘排序、重绘优化、缩放、键盘可达
 node tests/shot.js      # 造一份示例数据并截图（tests/shots/style-*.png），改界面时用
 ```
 
