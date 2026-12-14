@@ -268,6 +268,16 @@
     TL.assets.clear();
   }
 
+  /**
+   * 只记下文件名，不认领文件句柄。
+   * 从草稿恢复时用：知道这份内容原本叫什么，但句柄已经随上次会话失效了，
+   * 所以保存时会走「另存为」而不是偷偷写回一个不存在的句柄。
+   */
+  function adoptFileName(name) {
+    fileHandle = null;
+    fileName = name || '';
+  }
+
   TL.fsio = {
     open: open,
     openFile: openFile,
@@ -277,6 +287,7 @@
     pack: pack,
     relink: relink,
     reset: reset,
+    adoptFileName: adoptFileName,
     supportsHandles: supportsHandles,
     get fileName() { return fileName; },
     get hasHandle() { return !!fileHandle; }

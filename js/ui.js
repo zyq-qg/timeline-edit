@@ -95,17 +95,44 @@
     });
   }
 
-  /** 轻提示：屏幕下方短暂显示一条消息 */
+  /**
+   * 轻提示：屏幕下方短暂显示一条消息。
+   * opts = {kind, action: {label, onClick}, duration}
+   * 带 action 时会多一个按钮（用于「已删除… · 撤销」这类可挽回的操作），
+   * 这种提示停留得更久，而且能被点到（见 app.css 的 .toast-has-action）。
+   */
   var toastTimer = null;
-  function toast(message, kind) {
+  function toast(message, opts) {
     var el = document.getElementById('toast');
     if (!el) return;
-    el.textContent = message;
-    el.className = 'toast is-visible' + (kind ? ' toast-' + kind : '');
+    if (typeof opts === 'string') opts = { kind: opts };   // 兼容旧写法 toast(text, 'warn')
+    opts = opts || {};
+    var kind = opts.kind || '';
+    var action = opts.action || null;
+    var duration = opts.duration || (action ? TL.UNDO_TOAST_MS : 3200);
+
+    TL.clear(el);
+    el.appendChild(TL.h('span', { class: 'toast-text' }, message));
+    if (action) {
+      el.appendChild(TL.h('button', {
+        class: 'toast-action',
+        type: 'button',
+        onclick: function () {
+          hide();
+          if (action.onClick) action.onClick();
+        }
+      }, action.label || '撤销'));
+    }
+    el.className = 'toast is-visible' + (kind ? ' toast-' + kind : '') +
+      (action ? ' toast-has-action' : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      el.className = 'toast';
-    }, 3200);
+    toastTimer = setTimeout(hide, duration);
+  }
+
+  function hide() {
+    var el = document.getElementById('toast');
+    if (!el) return;
+    el.className = 'toast';
   }
 
   TL.ui = {
@@ -113,6 +140,7 @@
     confirm: confirm,
     alert: alert,
     toast: toast,
+    hideToast: hide,
     get openCount() { return openCount; }
   };
 })(window);

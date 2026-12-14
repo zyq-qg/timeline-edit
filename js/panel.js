@@ -501,8 +501,17 @@
             var count = axis.nodes.reduce(function (sum, nid) {
               return sum + store.subtreeIds(nid).length;
             }, 0);
-            store.deleteAxis(axisId);
-            TL.ui.toast('已删除时间轴及 ' + count + ' 个节点，按 Ctrl+Z 可撤销');
+            // 删轴是不可逆的大动作（撤销栈满后会真的找不回来），先问一句
+            TL.ui.confirm('删除时间轴「' + axis.title + '」' +
+              (count ? '及其 ' + count + ' 个节点' : '') + '？按 Ctrl+Z 可以撤销。', {
+              title: '删除时间轴', okLabel: '删除', danger: true
+            }).then(function (ok) {
+              if (!ok) return;
+              store.deleteAxis(axisId);
+              TL.ui.toast('已删除时间轴及 ' + count + ' 个节点', {
+                action: { label: '撤销', onClick: function () { TL.actions.undo(); } }
+              });
+            });
           }
         }, '删除时间轴')
       ])

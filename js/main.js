@@ -157,6 +157,13 @@
     var name = TL.fsio.fileName;
     els.projectName.textContent = store.project.meta.title || '未命名项目';
     els.projectName.title = name ? '当前文件：' + name : '尚未保存到文件';
+    // 按钮 title 里带上「下一步会撤销 / 重做什么」，省得用户靠猜
+    els.btnUndo.title = info.canUndo && info.undoLabel
+      ? '撤销「' + info.undoLabel + '」（Ctrl+Z）'
+      : '撤销（Ctrl+Z）';
+    els.btnRedo.title = info.canRedo && info.redoLabel
+      ? '重做「' + info.redoLabel + '」（Ctrl+Y）'
+      : '重做（Ctrl+Y）';
   }
 
   function renderStatus(info) {
@@ -172,6 +179,9 @@
     ];
     if (missing) parts.push(missing + ' 个素材未关联');
     parts.push(info.dirty ? '已修改，尚未保存' : '已保存');
+    // 上次存到文件的时刻：只给时间，不给日期，状态栏空间有限
+    var savedAt = TL.formatTime(store.lastSavedAt);
+    if (savedAt) parts.push('上次保存于 ' + savedAt);
     if (TL.fsio.fileName) parts.push(TL.fsio.fileName);
     status.textContent = parts.join(' · ');
     status.classList.toggle('is-dirty', !!info.dirty);
@@ -185,7 +195,10 @@
     }
   }
 
-  var lastInfo = { canUndo: false, canRedo: false, dirty: false, origin: 'init' };
+  var lastInfo = {
+    canUndo: false, canRedo: false, dirty: false, origin: 'init',
+    undoLabel: '', redoLabel: ''
+  };
 
   function render(info) {
     info = info || lastInfo;
@@ -237,12 +250,131 @@
     return store.selectedIds();
   }
 
+  /**
+   * 真正执行删除，并给一条能点「撤销」的提示。
+   * 确认框只负责问一句，删除本身统一走这里，保证提示文案和撤销入口一致。
+   */
+  function performDelete(ids, count) {
+    store.deleteNodes(ids);
+    TL.ui.toast('已删除 ' + count + ' 个节点', {
+      action: { label: '撤销', onClick: function () { doUndo(); } }
+    });
+  }
+
+  /** 撤销一步，并把「撤销了什么」说出来 */
+  function doUndo() {
+    var label = store.undo();
+    if (label) TL.ui.toast('已撤销「' + label + '」');
+  }
+
+  /** 重做一步，同样说明重做了什么 */
+  function doRedo() {
+    var label = store.redo();
+    if (label) TL.ui.toast('已重做「' + label + '」');
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 自动草稿                                                            */
+  /* ------------------------------------------------------------------ */
+
+  var draftTimer = null;
+  /** 有没有一份还没写进去的改动（离开页面前要补写） */
+  var draftPending = false;
+
+  /** 立刻把当前内容写成草稿 */
+  function flushDraft() {
+    if (!draftPending) return Promise.resolve(false);
+    draftPending = false;
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    return TL.draft.save(store);
+  }
+
+  /** 改动发生后调用：等输入停下来再写，避免每敲一个字都序列化一遍 */
+  function scheduleDraft() {
+    draftPending = true;
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(function () {
+      draftTimer = null;
+      flushDraft();
+    }, TL.DRAFT_DEBOUNCE_MS);
+  }
+
+  /** 保存成功：草稿已经没用了，删掉 */
+  function clearDraft() {
+    draftPending = false;
+    clearTimeout(draftTimer);
+    draftTimer = null;
+    return TL.draft.discardCurrent(store);
+  }
+
+  /**
+   * 启动时看看有没有上次没存盘的草稿。
+   * 有就问一句：恢复 / 丢弃。用户选过「本次会话不再提示」时只在状态栏提一句。
+   */
+  function restoreDraft() {
+    return TL.draft.list().then(function (records) {
+      if (!records.length) return null;
+      var record = records[0];
+      var when = TL.formatTime(record.updatedAt, true);
+      var name = record.title || '未命名项目';
+
+      function apply() {
+        store.load(JSON.parse(record.json), { unsaved: true, savedAt: record.savedAt });
+        if (record.fileName) TL.fsio.adoptFileName(record.fileName);
+        var missing = TL.assets.missing(store.project).length;
+        TL.ui.toast('已恢复草稿「' + name + '」' +
+          (missing ? '；' + missing + ' 个素材需要重新关联' : ''), missing ? 'warn' : '');
+        return null;
+      }
+
+      if (TL.draft.muted) {
+        // 用户选了不再提示：直接恢复，别丢东西
+        return apply();
+      }
+
+      var muteBox = TL.h('input', { type: 'checkbox' });
+      return TL.ui.dialog({
+        title: '恢复上次的草稿？',
+        content: [
+          TL.h('p', { class: 'dialog-text' },
+            '发现「' + name + '」有一份没保存到文件的改动，最后修改于 ' + when + '。'),
+          TL.h('p', { class: 'dialog-hint' },
+            '草稿只存了文字和结构，图片 / 视频需要重新关联。'),
+          TL.h('label', { class: 'check' }, [muteBox, TL.h('span', null, '本次会话不再提示')])
+        ],
+        actions: [
+          { label: '丢弃草稿', value: 'discard' },
+          { label: '恢复', value: 'restore', primary: true }
+        ],
+        dismissValue: 'discard'
+      }).then(function (choice) {
+        if (muteBox.checked) TL.draft.setMuted(true);
+        if (choice === 'restore') return apply();
+        return TL.draft.discard(record.key).then(function () {
+          TL.ui.toast('已丢弃那份草稿');
+          return null;
+        });
+      });
+    }).catch(function (err) {
+      console.warn('读取草稿失败：', err && err.message);
+      return null;
+    });
+  }
+
   var actions = TL.actions = {
     refresh: function () { render(); },
+
+    /** 供面板等外部调用：撤销一步并给出提示 */
+    undo: doUndo,
+    redo: doRedo,
 
     newProject: function () {
       return confirmDiscard('新建项目').then(function (ok) {
         if (!ok) return null;
+        // 用户已经明确放弃这些改动了，草稿也一并清掉，
+        // 否则下次启动还会问「要恢复上次的草稿吗」，等于没放弃。
+        clearDraft();
         TL.fsio.reset();
         store.reset();
         TL.ui.toast('已新建空白项目');
@@ -253,6 +385,7 @@
     open: function () {
       return confirmDiscard('打开别的项目').then(function (ok) {
         if (!ok) return null;
+        clearDraft();
         return TL.fsio.open(store).then(function (result) {
           if (result) actions.announceLoad(result);
           return null;
@@ -266,6 +399,7 @@
     openFile: function (file) {
       return confirmDiscard('打开别的项目').then(function (ok) {
         if (!ok) return null;
+        clearDraft();
         return TL.fsio.openFile(store, file).then(function (result) {
           actions.announceLoad(result);
           return null;
@@ -289,6 +423,7 @@
     save: function () {
       return TL.fsio.save(store).then(function (result) {
         store.markSaved();
+        clearDraft();
         actions.announceSave(result);
         return null;
       }).catch(function (err) {
@@ -324,6 +459,7 @@
         if (choice === 'embed') store.embedPathAssets(linkedPath);
         return TL.fsio.saveAs(store).then(function (result) {
           store.markSaved();
+          clearDraft();
           actions.announceSave(result);
           return null;
         }).catch(function (err) {
@@ -366,8 +502,20 @@
       var count = ids.reduce(function (sum, id) {
         return sum + store.subtreeIds(id).length;
       }, 0);
-      store.deleteNodes(ids);
-      TL.ui.toast('已删除 ' + count + ' 个节点，按 Ctrl+Z 可撤销');
+
+      // 一次删掉一大片时先问一句；小删除不打断，靠提示条上的「撤销」兜底
+      if (count > TL.CONFIRM_DELETE_OVER) {
+        return TL.ui.confirm('要删除 ' + count + ' 个节点吗？按 Ctrl+Z 可以撤销。', {
+          title: '删除 ' + count + ' 个节点',
+          okLabel: '删除',
+          danger: true
+        }).then(function (ok) {
+          if (ok) performDelete(ids, count);
+          return null;
+        });
+      }
+      performDelete(ids, count);
+      return null;
     },
 
     copy: function () {
@@ -563,8 +711,8 @@
   els.btnOpen.addEventListener('click', actions.open);
   els.btnSave.addEventListener('click', actions.save);
   els.btnSaveAs.addEventListener('click', actions.saveAs);
-  els.btnUndo.addEventListener('click', function () { store.undo(); });
-  els.btnRedo.addEventListener('click', function () { store.redo(); });
+  els.btnUndo.addEventListener('click', doUndo);
+  els.btnRedo.addEventListener('click', doRedo);
   els.btnVertical.addEventListener('click', function () { store.setView('vertical'); });
   els.btnHorizontal.addEventListener('click', function () { store.setView('horizontal'); });
   els.selConnector.addEventListener('change', function () {
@@ -608,6 +756,22 @@
       el.tagName === 'SELECT' || el.isContentEditable;
   }
 
+  /**
+   * 焦点是否落在按钮或链接上。
+   * 这类元素上 Enter / 空格是「激活它」、Tab 是「移开焦点」，
+   * 都不能被当成对节点的操作，否则鼠标点完按钮再按回车就会凭空多出一个节点。
+   * 只守 Enter / Tab / Delete 三个键，不放进 inField()——
+   * 那是 Ctrl+Z 等快捷键的总闸，在那里排除按钮会连撤销都按不动。
+   */
+  function onControl(event) {
+    var el = event.target;
+    while (el && el !== document.body) {
+      if (el.tagName === 'BUTTON' || el.tagName === 'A') return true;
+      el = el.parentNode;
+    }
+    return false;
+  }
+
   document.addEventListener('keydown', function (event) {
     if (TL.ui.openCount > 0 || TL.player.isOpen) return;
     var mod = event.ctrlKey || event.metaKey;
@@ -634,10 +798,10 @@
 
     if (mod && key === 'z') {
       event.preventDefault();
-      if (event.shiftKey) store.redo(); else store.undo();
+      if (event.shiftKey) doRedo(); else doUndo();
       return;
     }
-    if (mod && key === 'y') { event.preventDefault(); store.redo(); return; }
+    if (mod && key === 'y') { event.preventDefault(); doRedo(); return; }
 
     if (mod && key === 'a') { event.preventDefault(); store.selectAll(); return; }
     if (mod && key === 'c') { event.preventDefault(); actions.copy(); return; }
@@ -659,6 +823,9 @@
       return;
     }
     if (!nodeId || !store.findNode(nodeId)) return;
+
+    // 焦点在按钮 / 链接上：这几个键归控件自己用
+    if (onControl(event)) return;
 
     if (event.key === 'Enter') {
       event.preventDefault();
@@ -741,10 +908,19 @@
 
   // 关页面前提醒未保存的修改
   window.addEventListener('beforeunload', function (event) {
+    // 先把还没落盘的草稿补写出去：IndexedDB 的写入在页面卸载后仍会完成
+    flushDraft();
     if (!store.isDirty()) return;
     event.preventDefault();
     event.returnValue = '';
   });
+
+  /* 切到后台 / 页面被隐藏时立刻落盘。
+     这两个时机比 beforeunload 可靠：移动端和浏览器崩溃前往往只触发这里。 */
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') flushDraft();
+  });
+  window.addEventListener('pagehide', function () { flushDraft(); });
 
   // 浏览器菜单里的打印：保证打印区域里一定有内容。
   // 菜单打印不会触发页面里的快捷键分支，所以这里直接按当前范围生成。
@@ -757,6 +933,16 @@
 
   TL.dnd.install(canvas, store);
   links = TL.connectors.install(canvas, store);
-  store.subscribe(render);
+  store.subscribe(function (info) {
+    render(info);
+    // 载入 / 新建 / 保存这几步自己管草稿（保存会清掉），其余改动按需落盘
+    if (info.origin === 'io') return;
+    // 撤销回到「和文件一致」的状态时，草稿也没用了，删掉免得下次开机白问一句
+    if (!info.dirty) { clearDraft(); return; }
+    scheduleDraft();
+  });
   render();
+
+  // 启动时先看有没有上次没存盘的草稿；读不到就当作没有，不影响正常使用
+  restoreDraft();
 })(window);

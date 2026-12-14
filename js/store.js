@@ -276,6 +276,8 @@
     // 保存点落在撤销栈的哪个快照上（null 表示当前状态就是保存点）。
     // 淘汰旧快照时要绕开它，否则用户保存后按很多次撤销就回不到刚存下的样子。
     var savedStackIndex = null;
+    // 上次保存到文件的时刻（ISO 字符串）；从未保存过时为空串
+    var lastSavedAt = '';
     var listeners = [];
 
     function fingerprint(p) {
@@ -288,7 +290,10 @@
         origin: info.origin || 'action',
         canUndo: undoStack.length > 0,
         canRedo: redoStack.length > 0,
-        dirty: isDirty()
+        dirty: isDirty(),
+        // 栈顶那一步的说明，用来把按钮 title 写成「撤销「修改标题」（Ctrl+Z）」
+        undoLabel: undoStack.length ? (undoStack[undoStack.length - 1].label || '') : '',
+        redoLabel: redoStack.length ? (redoStack[redoStack.length - 1].label || '') : ''
       };
       listeners.forEach(function (fn) {
         try { fn(payload); } catch (err) { console.error(err); }
@@ -622,7 +627,9 @@
         return { id: id, loc: locate(id) };
       }).filter(function (entry) { return !!entry.loc; });
 
-      commit('删除 ' + (tops.length > 1 ? tops.length + ' 个节点' : '节点'), function () {
+      // 单数时说「删除节点」，复数时说「删除 N 个节点」——
+      // 别写成 '删除 ' + '节点'，那会拼出一个多余的空格，显示在撤销提示里
+      commit(tops.length > 1 ? '删除 ' + tops.length + ' 个节点' : '删除节点', function () {
         entries.forEach(function (entry) {
           var at = entry.loc.list.indexOf(entry.id);
           if (at >= 0) entry.loc.list.splice(at, 1);
@@ -1101,6 +1108,7 @@
       savedFingerprint = fingerprint(project);
       // 当前状态即保存点；它在撤销栈里的位置是「栈顶之上」
       savedStackIndex = null;
+      lastSavedAt = new Date().toISOString();
       // 保存点必须是一个可以撤销回来的位置：断开输入合并，
       // 否则保存后的第一次输入会并进保存前的那一步，撤销不到保存点。
       lastCoalesceKey = null;
@@ -1324,8 +1332,13 @@
       return JSON.stringify(data, null, 2);
     }
 
-    /** 载入一份新项目，替换当前内容并清空撤销栈 */
-    function load(raw) {
+    /**
+     * 载入一份新项目，替换当前内容并清空撤销栈。
+     * opts.unsaved 为真表示「这份内容还没存成文件」（例如从草稿恢复）：
+     * 此时不把当前状态当成保存点，否则状态栏会谎报「已保存」。
+     */
+    function load(raw, opts) {
+      opts = opts || {};
       var result = normalize(raw);
       project = result.project;
       selection = { nodeId: null, nodeIds: [], axisId: null };
@@ -1333,7 +1346,9 @@
       redoStack.length = 0;
       lastCoalesceKey = null;
       savedStackIndex = null;
-      savedFingerprint = fingerprint(project);
+      // 未保存状态：保存点设成一个不可能出现的指纹，isDirty() 恒为真
+      savedFingerprint = opts.unsaved ? '\u0000unsaved' : fingerprint(project);
+      lastSavedAt = opts.unsaved ? (opts.savedAt || '') : '';
       emit({ label: '已载入项目', origin: 'io' });
       return result.warnings;
     }
@@ -1346,6 +1361,7 @@
       lastCoalesceKey = null;
       savedStackIndex = null;
       savedFingerprint = fingerprint(project);
+      lastSavedAt = '';
       emit({ label: '新建项目', origin: 'io' });
     }
 
@@ -1421,6 +1437,7 @@
       load: load,
       reset: reset,
       markSaved: markSaved,
+      get lastSavedAt() { return lastSavedAt; },
       // 订阅
       subscribe: function (fn) { listeners.push(fn); }
     };

@@ -14,6 +14,13 @@
   /** 单个嵌入素材的体积提示线（字节） */
   TL.MAX_EMBED_BYTES = 200 * 1024 * 1024;
 
+  /** 删除超过这么多个节点时先弹确认框；小删除只给可撤销的提示 */
+  TL.CONFIRM_DELETE_OVER = 5;
+  /** 自动草稿的防抖时间（毫秒）：改动停下这么久才写盘 */
+  TL.DRAFT_DEBOUNCE_MS = 1000;
+  /** 带「撤销」按钮的提示停留多久（毫秒），要够长才点得到 */
+  TL.UNDO_TOAST_MS = 6000;
+
   /**
    * 分支配色：时间轴上每个顶层节点（分支）各取一种颜色，
    * 它的子孙用同色系的浅色。取值来自参考的树形图示。
@@ -146,6 +153,21 @@
     if (!bytes || bytes < 1024) return (bytes || 0) + ' B';
     if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
     return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+  };
+
+  /**
+   * 时间戳给人看的写法。
+   * withDate 为假时只给「10:24」，为真时给「12-13 20:15」。
+   * 传入的是 ISO 字符串、毫秒数或 Date，解析不出来时返回空串。
+   */
+  TL.formatTime = function (value, withDate) {
+    if (value === null || value === undefined || value === '') return '';
+    var date = value instanceof Date ? value : new Date(value);
+    if (isNaN(date.getTime())) return '';
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var clock = pad(date.getHours()) + ':' + pad(date.getMinutes());
+    if (!withDate) return clock;
+    return (date.getMonth() + 1) + '-' + date.getDate() + ' ' + clock;
   };
 
   /** 取文件扩展名（小写，不含点） */

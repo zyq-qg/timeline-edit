@@ -506,13 +506,20 @@ button:disabled { cursor: default; opacity: 0.4; }
   padding: 2px;
 }
 .thumb:only-child .thumb-missing { height: 92px; }
-.thumb-missing-icon { font-size: 14px; }
+.thumb-missing-icon { font-size: 14px; line-height: 1; }
+.thumb-missing-text { line-height: 1.2; }
 .thumb-missing-name {
+  display: block;
+  width: 100%;
   max-width: 100%;
+  padding: 0 1px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text);
+  opacity: 0.85;
 }
+.thumb:only-child .thumb-missing-name { font-size: 11.5px; }
 
 /* 图片缩略图：点一下放大查看；Ctrl+点击或中键点开新标签页 */
 .thumb-zoom { display: block; cursor: zoom-in; }
@@ -1129,6 +1136,9 @@ audio.player-media { background: none; }
   bottom: 44px;
   z-index: 120;
   max-width: 80vw;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   padding: 8px 16px;
   border-radius: 18px;
   background: #2b2b2b;
@@ -1143,6 +1153,23 @@ audio.player-media { background: none; }
 .toast.is-visible { opacity: 1; transform: translate(-50%, 0); }
 .toast-warn { background: var(--warn); }
 .toast-error { background: var(--danger); }
+
+/* 带操作按钮的提示：要能被点到，否则「撤销」按不下去 */
+.toast-has-action { pointer-events: auto; padding-right: 10px; }
+.toast-text { min-width: 0; }
+.toast-action {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: none;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.toast-action:hover { background: rgba(255, 255, 255, 0.16); border-color: #fff; }
+.toast-action:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 
 @media (prefers-reduced-motion: reduce) {
   .toast { transition: none; }

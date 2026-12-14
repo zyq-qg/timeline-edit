@@ -62,13 +62,19 @@
       ]));
     } else {
       var isPlayable = kind === 'video' || kind === 'audio';
-      box.appendChild(TL.h('div', { class: 'thumb-missing' },
+      // 占位块空间很小（50px 高），文案要短：第一行图标 + 「未关联」，
+      // 第二行文件名。完整说明（哪一类、原名）放 title，悬停能看到。
+      var fullName = asset ? asset.name : '素材已不存在';
+      var statusText = isPlayable ? KIND_LABEL[kind] + ' · 未关联' : '未关联';
+      // 三个子元素要装进数组：TL.h 的第三个参数才是 children，多传的会被丢掉
+      box.appendChild(TL.h('div', {
+        class: 'thumb-missing',
+        title: (asset ? KIND_LABEL[kind] + '「' + fullName + '」需要重新关联' : fullName)
+      }, [
         TL.h('span', { class: 'thumb-missing-icon' }, KIND_ICON[kind]),
-        TL.h('span', { class: 'thumb-missing-text' },
-          (isPlayable ? KIND_LABEL[kind] + ' · ' : '') +
-          (asset ? (asset.mode === 'path' ? '路径素材未关联' : '素材缺失') : '素材不存在')),
-        asset ? TL.h('span', { class: 'thumb-missing-name' }, asset.name) : null
-      ));
+        TL.h('span', { class: 'thumb-missing-text' }, statusText),
+        asset ? TL.h('span', { class: 'thumb-missing-name' }, fullName) : null
+      ]));
     }
     if (ref.caption) {
       box.appendChild(TL.h('figcaption', null, ref.caption));
