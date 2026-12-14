@@ -103,6 +103,7 @@ js/importer.js      导入媒体与重新关联
 js/main.js          装配与快捷键
 tests/              自动化测试
 DESIGN.md           设计文档
+UX.md               交互体验复测报告（实测记录 + 改进建议）
 ```
 
 ## 测试
