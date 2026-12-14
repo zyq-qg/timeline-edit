@@ -7,7 +7,8 @@
   var TL = global.TL = global.TL || {};
 
   TL.FORMAT = 'timeline-edit';
-  TL.VERSION = 2;
+  /** 第 3 版：页面增加 unfiled（未归类节点），旧文件读入时补空数组 */
+  TL.VERSION = 3;
   TL.UNDO_LIMIT = 100;
   /** 连续输入合并成一步撤销的静默期（毫秒） */
   TL.COALESCE_MS = 500;

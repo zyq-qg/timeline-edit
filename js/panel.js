@@ -18,21 +18,27 @@
     ]);
   }
 
-  function textInput(value, placeholder, onInput) {
+  /**
+   * 单行输入框。field 是这个控件在面板里的身份（如 'title'），
+   * 面板整块重建后靠它把焦点和光标位置找回来（见 main.js 的 restorePanelFocus）。
+   */
+  function textInput(value, placeholder, onInput, field) {
     return TL.h('input', {
       class: 'input',
       type: 'text',
       value: value,
       placeholder: placeholder || '',
+      dataset: field ? { field: field } : null,
       oninput: function (event) { onInput(event.target.value); }
     });
   }
 
-  function textArea(value, placeholder, onInput) {
+  function textArea(value, placeholder, onInput, field) {
     return TL.h('textarea', {
       class: 'input textarea',
       rows: 5,
       placeholder: placeholder || '',
+      dataset: field ? { field: field } : null,
       oninput: function (event) { onInput(event.target.value); }
     }, value);
   }
@@ -96,7 +102,7 @@
         class: 'panel-thumb-btn',
         type: 'button',
         title: '放大查看',
-        onclick: function () { TL.player.open(ref.asset, { caption: ref.caption }); }
+        onclick: function () { TL.player.open(ref.asset, { caption: ref.caption, nodeId: node.id }); }
       }, TL.h('img', { class: 'panel-thumb', src: url, alt: ref.caption || asset.name }));
     } else {
       preview = TL.h('div', { class: 'panel-thumb panel-thumb-missing is-' + kind },
@@ -116,7 +122,7 @@
         ]),
         textInput(ref.caption, '说明（可留空）', function (value) {
           store.setMediaCaption(node.id, index, value);
-        }),
+        }, 'media:' + index),
         TL.h('div', { class: 'panel-image-actions' }, [
           url && kind === 'image' ? TL.h('a', {
             class: 'btn btn-small',
@@ -128,7 +134,7 @@
           playable ? TL.h('button', {
             class: 'btn btn-small',
             type: 'button',
-            onclick: function () { TL.player.open(ref.asset); }
+            onclick: function () { TL.player.open(ref.asset, { nodeId: node.id }); }
           }, kind === 'video' ? '播放视频' : '播放音频') : null,
           linked ? null : TL.h('button', {
             class: 'btn btn-small',
@@ -225,15 +231,18 @@
       });
 
       if (type === 'web') {
-        targetControl = textInput(target, 'https://…', function () { commit('target'); });
+        targetControl = textInput(target, 'https://…', function () { commit('target'); },
+          'link:' + index + ':target');
       } else if (type === 'file') {
-        targetControl = textInput(target, '例如 D:\\文档\\a.pdf', function () { commit('target'); });
+        targetControl = textInput(target, '例如 D:\\文档\\a.pdf', function () { commit('target'); },
+          'link:' + index + ':target');
       } else {
         targetControl = select(targetOptions(store, type, nodeId), target, function () {
           commit('target');
         });
       }
-      labelControl = textInput(link.label, '显示文字（可留空）', function () { commit('label'); });
+      labelControl = textInput(link.label, '显示文字（可留空）', function () { commit('label'); },
+        'link:' + index + ':label');
       openButton = TL.h('button', {
         class: 'btn btn-small',
         type: 'button',
@@ -329,13 +338,13 @@
       TL.h('h2', { class: 'panel-title' }, '节点'),
       field('标题', textInput(node.title, '例如：出发', function (value) {
         store.setField(node.id, 'title', value);
-      })),
+      }, 'title')),
       field('时刻', textInput(node.time, '例如：2026-03-01 09:30', function (value) {
         store.setField(node.id, 'time', value);
-      }), '只是备注文字，不影响排序'),
+      }, 'time'), '只是备注文字，不影响排序'),
       field('正文', textArea(node.body, '补充说明…', function (value) {
         store.setField(node.id, 'body', value);
-      })),
+      }, 'body')),
       field('标记色', swatchRow(node.color, autoColorOf(store, node.id), function (value) {
         store.setField(node.id, 'color', value);
       }), '默认跟随所在分支的颜色；可以单独指定'),
@@ -469,7 +478,7 @@
       TL.h('h2', { class: 'panel-title' }, '时间轴'),
       field('名称', textInput(axis.title, '时间轴名称', function (value) {
         store.setAxisTitle(axisId, value);
-      })),
+      }, 'axis-title')),
       TL.h('p', { class: 'panel-hint' },
         axis.nodes.length + ' 个顶层节点 · 所在页面：' + found.page.title),
       TL.h('div', { class: 'panel-section' }, [
@@ -563,10 +572,10 @@
       TL.h('h2', { class: 'panel-title' }, '项目'),
       field('项目名', textInput(store.project.meta.title, '未命名项目', function (value) {
         store.setProjectTitle(value);
-      })),
+      }, 'project-title')),
       field('当前页面', textInput(page.title, '页面名称', function (value) {
         store.setPageTitle(page.id, value);
-      })),
+      }, 'page-title')),
       TL.h('p', { class: 'panel-hint' },
         '共 ' + store.project.pages.length + ' 页、' + store.nodeCount() + ' 个节点。' +
         '在左侧选中节点或时间轴，可在这里编辑它的内容。右键节点有更多操作。'),

@@ -13,11 +13,82 @@
   var TL = global.TL = global.TL || {};
 
   var EDGE = 0.25;
+  /** 指针离画布边缘多近时开始自动滚动（像素） */
+  var SCROLL_ZONE = 60;
+  /** 自动滚动的最快速度（像素/帧） */
+  var SCROLL_MAX = 22;
 
   function install(root, store) {
     var draggingId = null;
     var draggingIds = [];
     var marker = null; // {el, zone, containerId, index}
+    /* 自动滚动：拖到画布边缘时自己滚，否则从第 1 个节点拖到第 40 个要松手三次。
+       用 requestAnimationFrame 循环，指针一离开边缘就停。 */
+    var scrollFrame = 0;
+    var scrollDelta = { x: 0, y: 0 };
+
+    /** 找到真正会滚动的那个元素：画布本身 */
+    function scroller() {
+      var el = root;
+      while (el && el !== document.body) {
+        var style = window.getComputedStyle(el);
+        var canY = /(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight;
+        var canX = /(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth;
+        if (canY || canX) return el;
+        el = el.parentElement;
+      }
+      return null;
+    }
+
+    /** 按指针离边缘的距离算这一帧该滚多少 */
+    function edgeDelta(event, host) {
+      var rect = host.getBoundingClientRect();
+      var delta = { x: 0, y: 0 };
+
+      // 越靠近边缘滚得越快，线性插值到 SCROLL_MAX
+      function amount(distance) {
+        var ratio = 1 - Math.max(0, Math.min(distance, SCROLL_ZONE)) / SCROLL_ZONE;
+        return Math.round(ratio * SCROLL_MAX);
+      }
+
+      // Alt 按着的时候用户想横向拖，纵向就别抢
+      var horizontalFirst = event.altKey;
+
+      if (event.clientY - rect.top < SCROLL_ZONE) delta.y = -amount(event.clientY - rect.top);
+      else if (rect.bottom - event.clientY < SCROLL_ZONE) delta.y = amount(rect.bottom - event.clientY);
+
+      if (event.clientX - rect.left < SCROLL_ZONE) delta.x = -amount(event.clientX - rect.left);
+      else if (rect.right - event.clientX < SCROLL_ZONE) delta.x = amount(rect.right - event.clientX);
+
+      if (horizontalFirst && delta.y && !delta.x) {
+        delta.x = delta.y;
+        delta.y = 0;
+      }
+      return delta;
+    }
+
+    function stopAutoScroll() {
+      if (scrollFrame) cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
+      scrollDelta = { x: 0, y: 0 };
+    }
+
+    function tick() {
+      scrollFrame = 0;
+      if (!draggingId) return;
+      var host = scroller();
+      if (!host || (!scrollDelta.x && !scrollDelta.y)) return;
+      host.scrollLeft += scrollDelta.x;
+      host.scrollTop += scrollDelta.y;
+      // 滚动会改变卡片位置，连接线要跟着重画
+      if (TL.connectors) TL.bus.emit('scrolled', null);
+      scrollFrame = requestAnimationFrame(tick);
+    }
+
+    function startAutoScroll() {
+      if (scrollFrame) return;
+      scrollFrame = requestAnimationFrame(tick);
+    }
 
     function clearMarker() {
       if (!marker) return;
@@ -111,11 +182,13 @@
       if (!axisEl) return null;
       var axisId = axisEl.dataset.axisId;
       if (!canDropInto(axisId)) return null;
+      var list = store.containerList(axisId);
+      if (!list) return null;
       return {
         el: axisEl.querySelector('.axis-body') || axisEl,
         zone: 'append',
         containerId: axisId,
-        index: store.findAxis(axisId).axis.nodes.length
+        index: list.length
       };
     }
 
@@ -139,6 +212,7 @@
       draggingId = null;
       draggingIds = [];
       root.classList.remove('drag-active');
+      stopAutoScroll();
       clearMarker();
     }
 
@@ -176,16 +250,26 @@
       var candidate = candidateAt(event);
       if (!candidate) {
         clearMarker();
-        return;
+        // 落点不合法也照样自动滚动：指针在边缘时用户就是想滚过去
+      } else {
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        showMarker(candidate);
       }
-      event.preventDefault();
-      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-      showMarker(candidate);
+
+      var host = scroller();
+      if (host) {
+        scrollDelta = edgeDelta(event, host);
+        if (scrollDelta.x || scrollDelta.y) startAutoScroll();
+        else stopAutoScroll();
+      }
     });
 
     root.addEventListener('dragleave', function (event) {
       if (!marker || !marker.el) return;
       if (!marker.el.contains(event.relatedTarget)) clearMarker();
+      // 指针离开画布：停止自动滚动，否则会一直滚下去
+      if (!root.contains(event.relatedTarget)) stopAutoScroll();
     });
 
     root.addEventListener('drop', function (event) {
@@ -193,6 +277,7 @@
       event.preventDefault();
       var ids = draggingIds.slice();
       var target = candidateAt(event);   // 以松手位置为准，不依赖上一次 dragover
+      stopAutoScroll();
       clearDragging();
       if (!target) return;
       if (store.moveNodes(ids, target.containerId, target.index)) {

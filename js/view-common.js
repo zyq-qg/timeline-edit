@@ -18,7 +18,7 @@
    *   音频  浅色播放块，带一排波形条
    *   当前会话里没有内容（只存路径、还没关联）时显示占位块
    */
-  function renderMedia(store, ref) {
+  function renderMedia(store, ref, nodeId) {
     var asset = store.project.assets[ref.asset];
     var url = TL.assets.urlOf(ref.asset);
     var kind = asset ? TL.mediaKind(asset.mime) : 'other';
@@ -37,7 +37,7 @@
           // 按着 Ctrl / Shift / Cmd 或用中键：交给浏览器，按链接在新标签页打开
           if (event.ctrlKey || event.metaKey || event.shiftKey || event.button !== 0) return;
           event.preventDefault();
-          TL.player.open(ref.asset, { caption: ref.caption });
+          TL.player.open(ref.asset, { caption: ref.caption, nodeId: nodeId });
         },
         onauxclick: function (event) { event.stopPropagation(); }
       }, TL.h('img', { src: url, alt: ref.caption || asset.name, draggable: false })));
@@ -49,7 +49,7 @@
         title: '播放预览：' + asset.name,
         onclick: function (event) {
           event.stopPropagation();
-          TL.player.open(ref.asset);
+          TL.player.open(ref.asset, { nodeId: nodeId });
         }
       }, [
         TL.h('span', { class: 'thumb-play-main' }, [
@@ -163,6 +163,9 @@
         return true;
       }
       if (el.classList && el.classList.contains('thumb')) return true;
+      // 正文：双击用来选词，不该变成改名。
+      // 卡片的空白处（没有文字的地方）仍然双击改名，那里本来也没东西可选。
+      if (el.classList && el.classList.contains('node-body')) return true;
       el = el.parentNode;
     }
     return false;
@@ -274,7 +277,7 @@
       node.body ? TL.h('div', { class: 'node-body' }, node.body) : null,
       node.media.length
         ? TL.h('div', { class: 'node-thumbs' },
-            node.media.map(function (ref) { return renderMedia(store, ref); }))
+            node.media.map(function (ref) { return renderMedia(store, ref, nodeId); }))
         : null,
       node.links.length
         ? TL.h('div', { class: 'node-chips' },
@@ -419,8 +422,42 @@
     }, [head, body]);
   }
 
+  /**
+   * 未归类区：在画布空白处粘贴出来的节点先落在这里。
+   * 它们不属于任何时间轴，但能选中、编辑、拖进某条轴。
+   * 没有未归类节点时整块不渲染，不占地方。
+   */
+  function renderUnfiled(store, page, orientation) {
+    var ids = page.unfiled || [];
+    if (!ids.length) return null;
+
+    var body = TL.h('ol', { class: 'axis-body unfiled-body' },
+      ids.map(function (nid, index) {
+        return renderNode(store, nid, 0, TL.branchColor(index));
+      }));
+
+    var head = TL.h('div', { class: 'axis-head' }, [
+      TL.h('span', { class: 'axis-title unfiled-title' }, '未归类'),
+      TL.h('span', { class: 'axis-count' }, ids.length + ' 个节点'),
+      TL.h('span', { class: 'unfiled-hint' }, '拖到某条时间轴上，或者右键删除')
+    ]);
+
+    var hasRootTimes = ids.some(function (nid) {
+      var node = store.findNode(nid);
+      return node && node.time;
+    });
+
+    return TL.h('section', {
+      class: 'axis axis-' + orientation + ' axis-unfiled' +
+        (hasRootTimes ? ' has-root-times' : ''),
+      // 未归类区也是一个可以拖入的容器，用 unfiled:<pageId> 作标识
+      dataset: { axisId: store.unfiledId(page.id) }
+    }, [head, body]);
+  }
+
   TL.renderNode = renderNode;
   TL.renderAxis = renderAxis;
+  TL.renderUnfiled = renderUnfiled;
   TL.patchNode = patchNode;
   TL.beginRename = beginRename;
   TL.commitRename = commitRename;

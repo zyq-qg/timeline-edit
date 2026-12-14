@@ -216,6 +216,94 @@
     undoLabel: '', redoLabel: ''
   };
 
+  /**
+   * 面板整块重建前记下「正在编辑哪个字段、光标在哪」，
+   * 重建后按同样的 field 标识找回那个控件。
+   *
+   * 面板重建是不可避免的（折叠、撤销、切页都要重排面板），
+   * 但用户正在输入时被夺走焦点是不可接受的——
+   * 折一下子节点就得重新点回输入框，很难受。
+   */
+  function capturePanelFocus() {
+    var active = document.activeElement;
+    if (!active || !panel.contains(active)) return null;
+    var field = active.dataset && active.dataset.field;
+    if (!field) return null;
+    var snapshot = { field: field, start: null, end: null, scrollTop: null };
+    try {
+      if (typeof active.selectionStart === 'number') {
+        snapshot.start = active.selectionStart;
+        snapshot.end = active.selectionEnd;
+      }
+      // textarea 自己的滚动位置也要保住，否则长正文会跳回开头
+      if (active.tagName === 'TEXTAREA') snapshot.scrollTop = active.scrollTop;
+    } catch (err) { /* 某些输入类型不支持，忽略 */ }
+    return snapshot;
+  }
+
+  function restorePanelFocus(snapshot) {
+    if (!snapshot) return;
+    var target = panel.querySelector('[data-field="' + snapshot.field + '"]');
+    if (!target) return;
+    target.focus({ preventScroll: true });
+    try {
+      if (snapshot.start !== null && typeof target.setSelectionRange === 'function') {
+        target.setSelectionRange(snapshot.start, snapshot.end);
+      }
+      if (snapshot.scrollTop !== null) target.scrollTop = snapshot.scrollTop;
+    } catch (err) { /* 忽略 */ }
+  }
+
+  /**
+   * 在折叠按钮旁显示「正在输入：字段名」。
+   *
+   * 为什么需要它：折叠之后卡片上什么都看不到，用户改的到底是哪个节点的什么，
+   * 画布上没有任何反馈。把提示挂在卡片边上一个，视线不用跳到右侧面板。
+   *
+   * 只在「焦点在面板输入框里」时显示——没在打字就不打扰。
+   */
+  var FIELD_LABELS = {
+    title: '标题', time: '时刻', body: '正文',
+    'axis-title': '时间轴名称', 'project-title': '项目名', 'page-title': '页面名称'
+  };
+  var typingHint = null;
+
+  function fieldLabelOf(field) {
+    if (FIELD_LABELS[field]) return FIELD_LABELS[field];
+    var media = /^media:(\d+)$/.exec(field || '');
+    if (media) return '媒体说明';
+    var link = /^link:(\d+):(.+)$/.exec(field || '');
+    if (link) return link[2] === 'label' ? '链接文字' : '链接目标';
+    return '内容';
+  }
+
+  function clearTypingHint() {
+    if (typingHint && typingHint.parentNode) typingHint.parentNode.removeChild(typingHint);
+    typingHint = null;
+    Array.prototype.forEach.call(canvas.querySelectorAll('.is-typing'), function (el) {
+      el.classList.remove('is-typing');
+    });
+  }
+
+  function syncTypingHint() {
+    clearTypingHint();
+    var active = document.activeElement;
+    if (!active || !panel.contains(active)) return;
+    var field = active.dataset && active.dataset.field;
+    if (!field) return;
+
+    var nodeId = store.selection.nodeId;
+    if (!nodeId) return;
+    var item = canvas.querySelector('li.node[data-node-id="' + nodeId + '"]');
+    if (!item) return;
+    var card = item.querySelector('.node-card');
+    if (!card) return;
+
+    card.classList.add('is-typing');
+    typingHint = TL.h('span', { class: 'typing-hint' }, '正在输入：' + fieldLabelOf(field));
+    card.appendChild(typingHint);
+  }
+
   function render(info) {
     info = info || lastInfo;
     // 有正在进行的就地改名：先把输入框里的内容存掉。
@@ -242,8 +330,13 @@
     renderStatus(info);
     // 在面板里打字时不重建面板，否则输入框会失去焦点
     if (info.origin !== 'panel') {
+      // 重建前记住正在编辑的字段，重建后找回来
+      var focusSnapshot = capturePanelFocus();
       TL.panel.render(store, panel);
+      restorePanelFocus(focusSnapshot);
     }
+    // 提示要跟着走：面板重建、卡片被 patch 换掉，都可能把提示冲掉
+    syncTypingHint();
   }
 
   /* ------------------------------------------------------------------ */
@@ -646,6 +739,9 @@
       var ids = selectionIds();
       if (!ids.length) { TL.ui.toast('先选中要复制的节点'); return; }
       var tops = store.copyNodes(ids);
+      // 同时把标记写进系统剪贴板：这样 Ctrl+C 之后 Ctrl+V 能认出「这是节点」，
+      // 而不是把节点 ID 当成一段普通文字贴进正文
+      TL.paste.writeNodes(tops);
       TL.ui.toast('已复制 ' + tops.length + ' 个节点');
     },
 
@@ -870,12 +966,24 @@
     var axis = canvas.querySelector('.axis[data-axis-id="' + payload.axisId + '"]');
     if (axis && axis.scrollIntoView) axis.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   });
+  // 拖拽自动滚动时卡片在动，连接线要跟着重画
+  TL.bus.on('scrolled', function () {
+    if (links) links.schedule();
+  });
 
   // 面板里的单行输入框按回车：提交并把焦点还给页面，方便接着按回车加下一个节点
   panel.addEventListener('keydown', function (event) {
     if (event.key !== 'Enter' || event.target.tagName !== 'INPUT') return;
     event.preventDefault();
     event.target.blur();
+  });
+
+  // 焦点进 / 出面板输入框时刷新「正在输入」提示
+  panel.addEventListener('focusin', syncTypingHint);
+  panel.addEventListener('focusout', function () {
+    // 焦点在面板内部从一个输入框跳到另一个时不该闪一下，
+    // 用 setTimeout 等焦点落定再看
+    setTimeout(syncTypingHint, 0);
   });
 
   function inField(event) {
@@ -966,15 +1074,8 @@
     if (mod && key === 'c') { event.preventDefault(); actions.copy(); return; }
     if (mod && key === 'x') { event.preventDefault(); actions.cut(); return; }
     if (mod && key === 'd') { event.preventDefault(); actions.duplicate(); return; }
-    if (mod && key === 'v') {
-      event.preventDefault();
-      // 有选中节点就贴在它后面，否则贴到当前轴末尾
-      var sel = store.selection;
-      if (sel.nodeId && store.findNode(sel.nodeId)) actions.paste({ nodeId: sel.nodeId });
-      else if (sel.axisId) actions.paste({ axisId: sel.axisId });
-      else actions.paste({ axisId: store.activePage().axes[0].id });
-      return;
-    }
+    // Ctrl+V 不在这里处理：剪贴板内容（文字、图片）只有 paste 事件拿得到，
+    // 而这里 preventDefault 会让浏览器根本不发 paste 事件。见 js/paste.js。
 
     var nodeId = store.selection.nodeId;
     if (event.key === 'Escape') {
@@ -1111,6 +1212,7 @@
   /* ------------------------------------------------------------------ */
 
   TL.dnd.install(canvas, store);
+  TL.paste.install(store);
   links = TL.connectors.install(canvas, store);
   // 缩放变化后要重画连接线：SVG 的坐标是未缩放单位，比例变了就得重新换算
   TL.zoom.install(canvas, {

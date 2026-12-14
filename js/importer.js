@@ -171,6 +171,22 @@
   TL.importer = {
     importMedia: function (nodeId, accept) { return importMedia(TL.store, nodeId, accept); },
     relink: function () { return relink(TL.store); },
-    handleDrop: function (event, nodeId) { return handleDrop(TL.store, event, nodeId); }
+    handleDrop: function (event, nodeId) { return handleDrop(TL.store, event, nodeId); },
+    /**
+     * 从剪贴板拿到的文件：与拖入文件同一条路，
+     * 也要问一次「嵌入项目 / 只存路径」。返回 Promise<{added, oversized}>。
+     */
+    pasteFiles: function (nodeId, files) {
+      var store = TL.store;
+      if (!store.findNode(nodeId)) return Promise.resolve({ added: 0, oversized: 0 });
+      var media = files.filter(TL.assets.isMedia);
+      if (!media.length) return Promise.resolve({ added: 0, oversized: 0 });
+      return askMode(media).then(function (mode) {
+        if (!mode) return { added: 0, oversized: 0 };
+        return loadAll(media).then(function (loaded) {
+          return attach(store, nodeId, loaded, mode);
+        });
+      });
+    }
   };
 })(window);

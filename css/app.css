@@ -421,6 +421,35 @@ button:disabled { cursor: default; opacity: 0.4; }
 .axis-add:hover, .add-axis:hover { border-color: var(--select); color: var(--text); }
 .add-axis { align-self: flex-start; margin-top: 2px; }
 
+/* 未归类区：不属于任何时间轴的节点先落在这里。
+   视觉上和时间轴区分开——虚线边框 + 灰色标题，一眼看出它是「待归类」。 */
+.axis-unfiled {
+  padding: 14px 16px 16px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: repeating-linear-gradient(
+    45deg, transparent, transparent 8px,
+    rgba(0, 0, 0, 0.012) 8px, rgba(0, 0, 0, 0.012) 16px);
+}
+.axis-unfiled .axis-title {
+  color: var(--text-2);
+  font-size: 15px;
+  cursor: default;
+}
+.axis-unfiled .axis-head { margin-bottom: 6px; }
+.unfiled-hint { font-size: 12px; color: var(--text-3); }
+/* 未归类区没有主轴，节点直接竖排 */
+.axis-unfiled .axis-body { display: flex; flex-direction: column; gap: 8px; }
+.axis-unfiled .node-root > .node-card > .node-anchor { display: none; }
+.axis-unfiled .node-root > .node-card > .node-time-outside {
+  position: static;
+  transform: none;
+  margin-top: 2px;
+}
+/* 未归类区没有主轴：把每个顶层节点自己画的那一段主轴藏掉 */
+.axis-unfiled > .axis-body > .node-root::before { display: none; }
+.axis-unfiled > .axis-body > .node-root { margin-bottom: 0; }
+
 .axis-body { list-style: none; margin: 0; position: relative; }
 .axis-empty {
   padding: 10px 14px;
@@ -465,6 +494,32 @@ button:disabled { cursor: default; opacity: 0.4; }
 .node-card.is-primary { border-color: var(--select); }
 .node-card.dragging { opacity: 0.4; }
 
+/* 「正在输入」提示：挂在卡片上，靠近折叠按钮那一侧。
+   折叠之后卡片里看不到内容，这个提示说明当前改的是哪个节点的什么。 */
+.typing-hint {
+  position: absolute;
+  /* 浮在卡片正上方：不压住右边的子节点，也不挡住卡片里的文字 */
+  left: 50%;
+  bottom: 100%;
+  transform: translate(-50%, -4px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--select);
+  color: #fff;
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 4;
+}
+
+/* 横向视图主轴是横的，卡片上方是主轴，提示改从下方探出 */
+.axis-horizontal .typing-hint {
+  top: 100%;
+  bottom: auto;
+  transform: translate(-50%, 6px);
+}
+
 /* 键盘焦点：和「选中」区分开——选中是点了它，焦点是现在按键会作用到它。
    两者经常同时出现，所以焦点用外圈，别把选中框盖掉。 */
 .node-card:focus { outline: none; }
@@ -499,6 +554,9 @@ button:disabled { cursor: default; opacity: 0.4; }
   color: var(--card-fg, var(--text-2));
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* 正文可以选词：双击正文是「选中这个词」，不是改名（见 view-common.js 的 isInteractive） */
+  user-select: text;
+  cursor: text;
 }
 
 .node-thumbs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 7px; }
@@ -1074,6 +1132,20 @@ audio.player-media { background: none; }
   margin: 0 auto;
   border-radius: 4px;
   background: #f3f3f3;
+  /* 缩放与平移都走 transform，不改 width，避免重排 */
+  transform-origin: center center;
+  transition: transform 0.06s linear;
+  will-change: transform;
+}
+/* 拖动时不要有过渡，否则跟手会发飘 */
+.lightbox-image:active { transition: none; }
+
+.player-zoom-label {
+  min-width: 42px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
 /* 搜索面板 ---------------------------------------------------------- */

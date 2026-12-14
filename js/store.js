@@ -29,7 +29,14 @@
       settings: { view: 'vertical', activePage: pageId, connector: TL.DEFAULT_CONNECTOR },
       assets: {},
       pages: [
-        { id: pageId, title: '页面一', axes: [{ id: axisId, title: '主时间轴', nodes: [] }] }
+        {
+          id: pageId,
+          title: '页面一',
+          axes: [{ id: axisId, title: '主时间轴', nodes: [] }],
+          // 未归类节点：在画布空白处粘贴出来、还没放进任何时间轴的那些。
+          // 单独存一份，画布上用一个独立区域显示，不会像以前那样「保留但不显示」。
+          unfiled: []
+        }
       ],
       nodes: {}
     };
@@ -203,7 +210,11 @@
       return {
         id: pageId,
         title: typeof p.title === 'string' ? p.title : '页面' + TL.cnNum(i + 1),
-        axes: axes
+        axes: axes,
+        // 第 3 版新增。旧文件没有这个字段，读入时补空数组。
+        unfiled: asArray(p.unfiled).filter(function (nid) {
+          return typeof nid === 'string' && project.nodes[nid];
+        })
       };
     });
 
@@ -242,11 +253,19 @@
     }
     project.pages.forEach(function (page) {
       page.axes.forEach(function (axis) { walkList(axis.nodes); });
+      walkList(page.unfiled || []);
     });
 
     var orphans = Object.keys(project.nodes).filter(function (id) { return !visited[id]; });
     if (orphans.length) {
-      warnings.push('有 ' + orphans.length + ' 个节点不在任何时间轴上，已原样保留（不会被显示）');
+      // 以前这些节点「保留但不显示」，等于悄悄丢数据。
+      // 现在收进当前页的「未归类」区，画布上能看到，用户自己决定挪到哪条轴。
+      var target = project.pages[0];
+      orphans.forEach(function (id) {
+        if (target.unfiled.indexOf(id) < 0) target.unfiled.push(id);
+      });
+      warnings.push('有 ' + orphans.length + ' 个节点不在任何时间轴上，已放进「' +
+        target.title + '」的未归类区');
     }
 
     // 设置
@@ -278,6 +297,9 @@
     var savedStackIndex = null;
     // 上次保存到文件的时刻（ISO 字符串）；从未保存过时为空串
     var lastSavedAt = '';
+    /* 批处理：batch() 里连续做的一堆修改压成一步撤销 */
+    var batchDepth = 0;
+    var batchLabel = '';
     var listeners = [];
 
     function fingerprint(p) {
@@ -327,6 +349,17 @@
         now - lastCoalesceTime < TL.COALESCE_MS &&
         undoStack.length > 0;
 
+      /* 批处理中：整批只压一次快照，批内的多次 commit 都算那一步。
+         用于「粘贴大纲」这类一次动作里要建几十个节点的情况——
+         否则撤销一次只退一个节点，得按几十次才能退回去。 */
+      if (batchDepth > 0) {
+        mutate(project);
+        project.meta.updatedAt = new Date().toISOString();
+        pruneSelection();
+        if (!batchLabel) batchLabel = label;
+        return;
+      }
+
       if (!merged && !transient) {
         undoStack.push({
           label: label,
@@ -372,6 +405,47 @@
       if (selection.axisId && !findAxis(selection.axisId)) selection.axisId = null;
     }
 
+    /**
+     * 把 fn 里做的所有修改合并成一步撤销。
+     *
+     * 用于「一次动作要建几十个节点」的场景（粘贴大纲、批量导入）。
+     * 进入时先压一份快照，批内所有 commit 都不再压栈，退出时按整批的
+     * 说明重绘一次。这样撤销一次就把整批退干净。
+     *
+     * 支持嵌套：内层不会重复压快照。
+     */
+    function batch(label, fn) {
+      if (batchDepth === 0) {
+        batchLabel = label || '批量修改';
+        undoStack.push({
+          label: batchLabel,
+          project: TL.clone(project),
+          selection: TL.clone(selection)
+        });
+        if (savedStackIndex === null) savedStackIndex = undoStack.length - 1;
+        if (undoStack.length > TL.UNDO_LIMIT) {
+          var dropAt = (savedStackIndex === 0) ? 1 : 0;
+          undoStack.splice(dropAt, 1);
+          if (savedStackIndex !== null && dropAt === 0) savedStackIndex--;
+        }
+        redoStack.length = 0;
+        lastCoalesceKey = null;
+      }
+      batchDepth++;
+      var result;
+      try {
+        result = fn();
+      } finally {
+        batchDepth--;
+        if (batchDepth === 0) {
+          var finalLabel = batchLabel;
+          batchLabel = '';
+          emit({ label: finalLabel, origin: 'action' });
+        }
+      }
+      return result;
+    }
+
     /* ---------------- 查询 ---------------- */
 
     function findPage(pageId) {
@@ -398,7 +472,10 @@
       return (nodeId && project.nodes[nodeId]) || null;
     }
 
-    /** 节点所在的容器：{list, index, parentId, axisId}；轴的顶层节点 parentId 为 null */
+    /**
+     * 节点所在的容器：{list, index, parentId, axisId, pageId, unfiled}
+     * 轴的顶层节点 parentId 为 null；未归类区的节点 unfiled 为 true、axisId 为 null。
+     */
     function locate(nodeId) {
       var pages = project.pages;
       for (var p = 0; p < pages.length; p++) {
@@ -406,6 +483,15 @@
         for (var a = 0; a < axes.length; a++) {
           var found = locateInList(axes[a].nodes, nodeId, null, axes[a].id);
           if (found) return found;
+        }
+        // 未归类区：不属于任何时间轴，但仍然是一个真实的容器，
+        // 能选中、能编辑、能拖进某条轴
+        var list = pages[p].unfiled || [];
+        for (var i = 0; i < list.length; i++) {
+          if (list[i] === nodeId) {
+            return { list: list, index: i, parentId: null, axisId: null,
+                     pageId: pages[p].id, unfiled: true };
+          }
         }
       }
       return null;
@@ -424,12 +510,40 @@
       return null;
     }
 
-    /** containerId 可以是轴 ID（顶层）或节点 ID（成为其子节点） */
+    /**
+     * containerId 可以是轴 ID（顶层）、节点 ID（成为其子节点），
+     * 或页面的未归类区标识 `unfiled:<pageId>`。
+     */
     function containerList(containerId) {
+      if (typeof containerId === 'string' && containerId.indexOf('unfiled:') === 0) {
+        var page = findPage(containerId.slice('unfiled:'.length));
+        return page ? page.unfiled : null;
+      }
       var axis = findAxis(containerId);
       if (axis) return axis.axis.nodes;
       var node = findNode(containerId);
       return node ? node.children : null;
+    }
+
+    /** 页面的未归类区容器标识 */
+    function unfiledId(pageId) {
+      return 'unfiled:' + pageId;
+    }
+
+    /** 把一个节点放进当前页的未归类区（画布空白处粘贴时用） */
+    function addUnfiled(pageId) {
+      var page = findPage(pageId || project.settings.activePage);
+      if (!page) return null;
+      var node = newNode();
+      commit('新增节点', function () {
+        page.unfiled.push(node.id);
+        project.nodes[node.id] = node;
+        selection.nodeId = node.id;
+        selection.nodeIds = [node.id];
+        selection.axisId = null;
+      }, { nodeId: node.id });
+      announceNewNode(node.id);
+      return node.id;
     }
 
     /** nodeId 是否在 ancestorId 的子树里（含自身） */
@@ -486,6 +600,7 @@
       }
       project.pages.forEach(function (page) {
         page.axes.forEach(function (axis) { walkList(axis.nodes); });
+        walkList(page.unfiled || []);
       });
       return result < 0 ? Number.MAX_SAFE_INTEGER : result;
     }
@@ -511,6 +626,8 @@
         }
       }
       page.axes.forEach(function (axis) { walkList(axis.nodes); });
+      // 未归类区的节点排在最后：它们在画布上也是画在最下面
+      walkList(page.unfiled || []);
       return out;
     }
 
@@ -996,23 +1113,29 @@
 
     /**
      * 粘贴到 target 之后（同级）或轴末尾。
-     * target = {nodeId} 或 {axisId}；返回 {ids, missingAssets}。
+     * target = {nodeId} | {axisId} | {nodeId, asChild}；返回 {ids, missingAssets}。
+     * asChild 为真时把内容挂成该节点的子节点（粘贴增强用的语义）。
      */
     function paste(target) {
       if (!clipboard) return null;
       var list = null;
       var index = 0;
       var parentId = null;
-      if (target && target.nodeId) {
+      if (target && target.nodeId && target.asChild) {
+        var parent = findNode(target.nodeId);
+        if (!parent) return null;
+        list = parent.children;
+        index = list.length;
+        parentId = target.nodeId;
+      } else if (target && target.nodeId) {
         var loc = locate(target.nodeId);
         if (!loc) return null;
         list = loc.list;
         index = loc.index + 1;
         parentId = loc.parentId;
       } else if (target && target.axisId) {
-        var found = findAxis(target.axisId);
-        if (!found) return null;
-        list = found.axis.nodes;
+        list = containerList(target.axisId);
+        if (!list) return null;
         index = list.length;
       } else {
         return null;
@@ -1185,7 +1308,8 @@
       var page = {
         id: TL.uid('pg'),
         title: title || nextPageTitle(),
-        axes: [{ id: TL.uid('ax'), title: '主时间轴', nodes: [] }]
+        axes: [{ id: TL.uid('ax'), title: '主时间轴', nodes: [] }],
+        unfiled: []
       };
       commit('新增页面', function () {
         project.pages.push(page);
@@ -1207,6 +1331,10 @@
       page.axes.forEach(function (axis) {
         removedAxes.push(axis.id);
         axis.nodes.forEach(function (nid) { removed = removed.concat(subtreeIds(nid)); });
+      });
+      // 未归类区里的节点也要一起删，否则会变成谁也不管的孤儿
+      (page.unfiled || []).forEach(function (nid) {
+        removed = removed.concat(subtreeIds(nid));
       });
       commit('删除页面', function () {
         project.pages.splice(index, 1);
@@ -1448,6 +1576,8 @@
       addSiblingBefore: addSiblingBefore,
       addNodeToAxis: addNodeToAxis,
       addChild: addChild,
+      addUnfiled: addUnfiled,
+      unfiledId: unfiledId,
       deleteNode: deleteNode,
       deleteNodes: deleteNodes,
       moveNode: moveNode,
@@ -1488,6 +1618,7 @@
       setProjectTitle: setProjectTitle,
       // 历史
       commit: commit,
+      batch: batch,
       undo: undo,
       redo: redo,
       canUndo: function () { return undoStack.length > 0; },

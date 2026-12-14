@@ -13,6 +13,8 @@
     page.axes.forEach(function (axis) {
       wrap.appendChild(TL.renderAxis(store, axis, 'horizontal'));
     });
+    var unfiled = TL.renderUnfiled(store, page, 'horizontal');
+    if (unfiled) wrap.appendChild(unfiled);
     wrap.appendChild(TL.h('button', {
       class: 'add-axis add-axis-inline',
       type: 'button',
