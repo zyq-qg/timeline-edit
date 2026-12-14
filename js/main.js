@@ -207,7 +207,20 @@
     // 存进去会触发一次新的渲染（带着最新的撤销状态），这次旧的渲染就不用再做了。
     if (TL.commitRename && TL.commitRename()) return;
     lastInfo = info;
-    renderCanvas();
+
+    // 面板里改文字：只换那一张卡片，不推倒整棵树。
+    // 500 节点时全量重绘约 70ms/键，只换一张卡是 2ms 级别。
+    //
+    // 只有「只影响自己」的字段才能这么走：标题、正文、时刻都只改卡片里的文字。
+    // 标记色会带进整棵子树（子孙的 --branch 跟着变），必须全量重绘。
+    // patch 失败（节点在别的页面 / 折叠的子树里 / 刚被删）也退回全量重绘，
+    // 正确性永远优先于速度。
+    var patched = false;
+    if (info.origin === 'panel' && info.nodeId && info.field !== 'color') {
+      patched = TL.patchNode(store, info.nodeId, canvas);
+    }
+    if (!patched) renderCanvas();
+
     if (links) links.refresh();
     renderTabs();
     renderToolbar(info);

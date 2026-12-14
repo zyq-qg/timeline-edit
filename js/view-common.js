@@ -197,13 +197,16 @@
   }
 
   /**
-   * 单个节点卡片（含其子树）。
-   * depth 为 0 表示它是时间轴上的顶层节点；inheritedColor 是所在分支的颜色。
+   * 造一张节点卡片（不含子树）。
+   * 从 renderNode 里抽出来，是为了让「只重建这一张卡」成为可能：
+   * 在面板里打字时整棵树重建太贵（500 节点约 70ms/键），
+   * 但卡片里的文字确实要跟着变，所以只换卡片、子树 DOM 原样留着。
+   *
+   * depth 为 0 表示它是时间轴上的顶层节点；color 是它实际使用的分支色。
    */
-  function renderNode(store, nodeId, depth, inheritedColor) {
+  function buildCard(store, nodeId, depth, color) {
     var node = store.findNode(nodeId);
     if (!node) return null;
-    var color = node.color || inheritedColor;
     var selection = store.selection;
     var selected = selection.nodeIds.indexOf(nodeId) >= 0;
     var primary = selection.nodeId === nodeId;
@@ -287,6 +290,20 @@
       ])
     ]);
 
+    return card;
+  }
+
+  /**
+   * 单个节点卡片（含其子树）。
+   * depth 为 0 表示它是时间轴上的顶层节点；inheritedColor 是所在分支的颜色。
+   */
+  function renderNode(store, nodeId, depth, inheritedColor) {
+    var node = store.findNode(nodeId);
+    if (!node) return null;
+    var color = node.color || inheritedColor;
+
+    var card = buildCard(store, nodeId, depth, color);
+
     var item = TL.h('li', {
       class: 'node' + (depth === 0 ? ' node-root' : '') + (node.collapsed ? ' is-collapsed' : ''),
       dataset: { nodeId: nodeId },
@@ -300,6 +317,38 @@
     }
 
     return item;
+  }
+
+  /**
+   * 只重建一个节点的卡片，子树 DOM 原样保留。
+   * 面板里打字走这条路：文字要立刻反映到画布上，但没必要把整棵树推倒重来。
+   *
+   * 返回 true 表示替换成功；false 表示这个节点当前不在画布上
+   * （在别的页面、在被折叠的子树里、或者页面还没渲染），调用方要退回全量重绘。
+   *
+   * depth 与分支色从现有 DOM 反推：卡片自己就带着 --branch，
+   * 是不是顶层看它所在的 li 有没有 node-root。这样不用重新算一遍布局。
+   */
+  function patchNode(store, nodeId, root) {
+    if (!root || !nodeId) return false;
+    var item = root.querySelector('li.node[data-node-id="' + nodeId + '"]');
+    if (!item) return false;
+    var oldCard = null;
+    for (var i = 0; i < item.children.length; i++) {
+      if (item.children[i].classList.contains('node-card')) { oldCard = item.children[i]; break; }
+    }
+    if (!oldCard) return false;
+
+    var depth = item.classList.contains('node-root') ? 0 : 1;
+    var node = store.findNode(nodeId);
+    if (!node) return false;
+    var color = node.color || item.style.getPropertyValue('--branch').trim();
+    if (!color) return false;
+
+    var card = buildCard(store, nodeId, depth, color);
+    if (!card) return false;
+    item.replaceChild(card, oldCard);
+    return true;
   }
 
   /** 一条时间轴：标题 + 主轴上的顶层节点序列 */
@@ -363,6 +412,7 @@
 
   TL.renderNode = renderNode;
   TL.renderAxis = renderAxis;
+  TL.patchNode = patchNode;
   TL.beginRename = beginRename;
   TL.commitRename = commitRename;
 })(window);

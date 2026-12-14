@@ -288,6 +288,9 @@
       var payload = {
         label: info.label || '',
         origin: info.origin || 'action',
+        nodeId: info.nodeId || null,
+        field: info.field || null,
+        transient: info.transient === true,
         canUndo: undoStack.length > 0,
         canRedo: redoStack.length > 0,
         dirty: isDirty(),
@@ -304,17 +307,27 @@
       return fingerprint(project) !== savedFingerprint;
     }
 
-    /** 所有修改的唯一入口。mutate(project) 里做实际改动。 */
+    /**
+     * 所有修改的唯一入口。mutate(project) 里做实际改动。
+     *
+     * opts：
+     *   coalesce  合并键，同一键的连续输入在 500ms 内算一步
+     *   origin    给界面看，决定这次重绘走哪条路（'panel' 时面板不重建）
+     *   nodeId    这次改动主要影响的节点，界面可以只重建那一张卡片
+     *   transient 为真时不进撤销栈——用于「只是看一眼」的操作，
+     *             如切视图、换连接线样式、切页、折叠展开
+     */
     function commit(label, mutate, opts) {
       opts = opts || {};
       var now = Date.now();
       var coalesce = opts.coalesce || null;
-      var merged = coalesce !== null &&
+      var transient = opts.transient === true;
+      var merged = !transient && coalesce !== null &&
         coalesce === lastCoalesceKey &&
         now - lastCoalesceTime < TL.COALESCE_MS &&
         undoStack.length > 0;
 
-      if (!merged) {
+      if (!merged && !transient) {
         undoStack.push({
           label: label,
           project: TL.clone(project),
@@ -334,12 +347,19 @@
       }
       lastCoalesceKey = coalesce;
       lastCoalesceTime = now;
-      redoStack.length = 0;
+      // 视图类操作不该清掉重做栈：用户刚撤销完，切一下视图，重做不该消失
+      if (!transient) redoStack.length = 0;
 
       mutate(project);
       project.meta.updatedAt = new Date().toISOString();
       pruneSelection();
-      emit({ label: label, origin: opts.origin || 'action' });
+      emit({
+        label: label,
+        origin: opts.origin || 'action',
+        nodeId: opts.nodeId || null,
+        field: opts.field || null,
+        transient: transient
+      });
     }
 
     /** 丢掉已经不存在的选中项 */
@@ -730,7 +750,7 @@
       }[key] || '修改节点';
       commit(label, function () {
         project.nodes[nodeId][key] = value;
-      }, { coalesce: key + ':' + nodeId, origin: origin || 'panel' });
+      }, { coalesce: key + ':' + nodeId, origin: origin || 'panel', nodeId: nodeId, field: key });
     }
 
     function toggleCollapse(nodeId) {
@@ -738,7 +758,7 @@
       if (!node || !node.children.length) return;
       commit(node.collapsed ? '展开节点' : '折叠节点', function () {
         project.nodes[nodeId].collapsed = !node.collapsed;
-      }, { origin: 'view' });
+      }, { origin: 'view', transient: true });
     }
 
     /* ---------------- 媒体 ---------------- */
@@ -758,7 +778,7 @@
       if (!node || !node.media[index]) return;
       commit('修改媒体说明', function () {
         project.nodes[nodeId].media[index].caption = caption;
-      }, { coalesce: 'caption:' + nodeId + ':' + index, origin: 'panel' });
+      }, { coalesce: 'caption:' + nodeId + ':' + index, origin: 'panel', nodeId: nodeId });
     }
 
     /* ---------------- 素材 ---------------- */
@@ -853,7 +873,8 @@
         project.nodes[nodeId].links[index] = clean;
       }, {
         coalesce: opts.field ? 'link:' + nodeId + ':' + index + ':' + opts.field : null,
-        origin: opts.origin || 'action'
+        origin: opts.origin || 'action',
+        nodeId: nodeId
       });
       return true;
     }
@@ -1140,7 +1161,7 @@
         selection.nodeId = null;
         selection.nodeIds = [];
         selection.axisId = null;
-      }, { origin: 'view' });
+      }, { origin: 'view', transient: true });
     }
 
     /**
@@ -1266,7 +1287,7 @@
       if (project.settings.view === view) return;
       commit(view === 'vertical' ? '切换为纵向' : '切换为横向', function () {
         project.settings.view = view;
-      }, { origin: 'view' });
+      }, { origin: 'view', transient: true });
     }
 
     function setProjectTitle(title) {
@@ -1281,14 +1302,35 @@
       if (project.settings.connector === next) return;
       commit('修改连接线样式', function () {
         project.settings.connector = next;
-      }, { origin: 'view' });
+      }, { origin: 'view', transient: true });
     }
 
     /* ---------------- 撤销 / 重做 ---------------- */
 
     function swap(snapshot) {
       var old = { project: project, selection: TL.clone(selection) };
+
+      // 快照里带着 settings（视图方向、连接线样式、当前页），
+      // 但那些是「我现在想怎么看」，不是内容。撤销内容时不该把它们一起还原——
+      // 否则用户改完内容切到横向，一按撤销就被弹回纵向。
+      // 当前页也保留：撤销别的页面的改动时，不该把用户正在看的页面换走。
+      var keepView = project.settings.view;
+      var keepConnector = project.settings.connector;
+      var keepPage = project.settings.activePage;
+
       project = snapshot.project;
+      project.settings.view = keepView;
+      project.settings.connector = keepConnector;
+      project.settings.activePage = keepPage;
+
+      // 折叠状态同理：它是浏览状态，不是内容。
+      // 让每个节点的折叠状态保持撤销前的样子。
+      Object.keys(old.project.nodes).forEach(function (id) {
+        if (project.nodes[id] && old.project.nodes[id]) {
+          project.nodes[id].collapsed = old.project.nodes[id].collapsed;
+        }
+      });
+
       selection = {
         nodeId: snapshot.selection.nodeId,
         nodeIds: (snapshot.selection.nodeIds || []).slice(),
@@ -1448,6 +1490,8 @@
       commit: commit,
       undo: undo,
       redo: redo,
+      canUndo: function () { return undoStack.length > 0; },
+      canRedo: function () { return redoStack.length > 0; },
       // 存取
       serialize: serialize,
       load: load,
