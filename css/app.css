@@ -494,14 +494,15 @@ button:disabled { cursor: default; opacity: 0.4; }
 .node-card.is-primary { border-color: var(--select); }
 .node-card.dragging { opacity: 0.4; }
 
-/* 「正在输入」提示：挂在卡片上，靠近折叠按钮那一侧。
-   折叠之后卡片里看不到内容，这个提示说明当前改的是哪个节点的什么。 */
+/* 「正在输入」提示：挂在折叠按钮（.node-edge）旁边。
+   只有被编辑的节点被祖先折叠隐藏时才显示，挂载点是画布上最近的可见祖先的折叠按钮
+   （见 main.js 的 syncTypingHint）；节点可见时不显示。 */
 .typing-hint {
   position: absolute;
-  /* 浮在卡片正上方：不压住右边的子节点，也不挡住卡片里的文字 */
-  left: 50%;
-  bottom: 100%;
-  transform: translate(-50%, -4px);
+  /* 纵向视图：折叠按钮在卡片右侧外沿，提示放在按钮右侧、与按钮垂直居中 */
+  left: 100%;
+  top: 50%;
+  transform: translate(6px, -50%);
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--select);
@@ -513,11 +514,11 @@ button:disabled { cursor: default; opacity: 0.4; }
   z-index: 4;
 }
 
-/* 横向视图主轴是横的，卡片上方是主轴，提示改从下方探出 */
+/* 横向视图：折叠按钮在卡片正下方，提示放在按钮正下方居中 */
 .axis-horizontal .typing-hint {
+  left: 50%;
   top: 100%;
-  bottom: auto;
-  transform: translate(-50%, 6px);
+  transform: translate(-50%, 5px);
 }
 
 /* 键盘焦点：和「选中」区分开——选中是点了它，焦点是现在按键会作用到它。

@@ -110,7 +110,7 @@
 - 视频是深色播放块，音频是浅色播放块带波形条；面板和播放预览里也分开显示。
 - 纵向视图适合阅读，横向视图适合看全局；按住 Alt 滚动滚轮可以左右滚动。
 - 打印 / 导出视图是缩进大纲，不沿用树形展开——A4 纸面放不下几层。
-- 在面板里输入时，对应卡片上方会浮一个「正在输入：标题 / 正文」的小标签；折叠卡片时输入框不会丢焦点。
+- 在面板里输入时，如果正在改的节点被祖先折叠隐藏了（例如 1-1 被折叠在节点 1 下面），画布上会在那个可见祖先的折叠按钮旁浮一个「正在输入：节点名 · 标题 / 正文」的小标签（纵向视图在按钮右侧，横向视图在按钮正下方），一眼看出正在改哪个节点；节点自身可见时不显示。点折叠按钮不会夺走输入框焦点，折叠后仍可继续打字。
 - 拖节点到画布边缘会自动滚动。
 - 粘贴出来的、不属于任何时间轴的节点放在画布底部的「未归类」区（虚线框）。
 
@@ -166,14 +166,47 @@ UX.md               交互体验复测报告（实测记录 + 改进建议）
 
 需要 Node.js 22 或更高版本（测试用到了内置的 `WebSocket` 和 `zlib.crc32`）。
 
+### 统一入口
+
+> **给 agent / 改代码后的默认动作不是全量**：先按改动影响范围选最小测试集，见根目录 [AGENTS.md](AGENTS.md) 与 [tests/TESTING.md](tests/TESTING.md)。下面的不带参数 `run-all.js` 是日常全量，只在发版前、跨模块大改或测试基础设施变更时使用。
+
 ```powershell
-node tests/run.js       # 底层模块单元测试，不需要浏览器
-node tests/browser.js   # 用无头 Chrome 跑完整流程，截图输出到 tests/shots/
-node tests/browser-ux.js # 交互体验回归：快捷键、删除保护、自动草稿
-node tests/browser-p1.js # P1 回归：搜索、键盘排序、重绘优化、缩放、键盘可达
-node tests/browser-p2.js # P2 回归：粘贴增强、大图查看、双击改名、输入提示、拖拽自动滚动
-node tests/browser-drafts.js # 草稿管理与修复：稳定键、主动保存草稿、草稿列表、恢复与删除
-node tests/shot.js      # 造一份示例数据并截图（tests/shots/style-*.png），改界面时用
+node tests/run-all.js            # 日常全量：单元 + 全部浏览器回归（不含低频压力测试）
+node tests/run-all.js --fast     # 快速冒烟：单元 + 最快的浏览器套件
+node tests/run-all.js --parallel # 浏览器套件并行（最多 4 个），缩短总耗时
+node tests/run-all.js --stress   # 加跑低频压力/边界/模糊测试（stress.js）
+node tests/run-all.js --only=browser-p1 --section=zoom   # 只跑某套件的某一节
+node tests/run-all.js --only=browser-ux,run   # 只跑指定套件
+node tests/run-all.js --only=browser-p1 --section=search --plan   # 只打印命令，不执行
+node tests/run-all.js --only=browser-p1 --section=search --log=my-fix   # 显式写日志到 tests/logs/<名称>-<时间戳>.log
+node tests/run-all.js --list     # 列出会跑哪些脚本及可用的节
 ```
 
-浏览器测试需要本机装有 Chrome 或 Edge；路径不在默认位置时用环境变量 `CHROME_PATH` 指定。
+`run-all.js` 也可用环境变量 `CHROME_PATH` 指定浏览器；`--parallel` 时各浏览器套件各自起一个无头浏览器实例，互不共享状态。`--section` 需配合 `--only=<单个套件>`；不加 `--log` 不写日志文件。日志统一放 `tests/logs/`。
+
+### 各脚本
+
+| 脚本 | 定位 | 日常必跑？ |
+|---|---|---|
+| `tests/run.js` | 底层模块单元测试，不需要浏览器 | 是 |
+| `tests/browser.js` | 核心 E2E：启动/编辑/导入/拖拽/撤销/配色/保存与重开/打印 | 是 |
+| `tests/browser-media.js` | 交互与媒体 E2E：多选/复制粘贴/链接（含跨页）/媒体预览/PNG/导入失败路径与重新关联 | 是 |
+| `tests/browser-layout.js` | 布局与画布交互 E2E：主轴圆环像素、时刻位置、悬停加号、节点链接、Alt 滚轮 | 是 |
+| `tests/browser-handle.js` | 真实文件句柄保存：本机回环静态服务 + 真实 OPFS 文件句柄，验证写回同一文件与重新打开 | 是 |
+| `tests/browser-ux.js` | 交互体验回归：快捷键不劫持按钮、删除保护、撤销反馈、页面默认命名/改名/右键菜单 | 是 |
+| `tests/browser-p1.js` | P1 回归：搜索、键盘排序、重绘优化、撤销栈、缩放、键盘可达（支持 `--section=`） | 是 |
+| `tests/browser-p2.js` | P2 回归：双击改名范围、粘贴增强、大图查看（支持 `--section=`） | 是 |
+| `tests/browser-p2-focus.js` | P2 回归：折叠时输入焦点保持与「正在输入」提示 | 是 |
+| `tests/browser-p2-drag.js` | P2 回归：拖拽自动滚动 | 是 |
+| `tests/browser-drafts.js` | 草稿管理回归：稳定键、主动保存、草稿列表、恢复与删除、与 zip 保存/新建/打开的配合（支持 `--section=`） | 是 |
+| `tests/stress.js` | 低频：随机操作、边界、畸形输入、撤销栈等压力/健壮性测试 | 否（改数据层、发版前跑） |
+
+辅助文件：`tests/cdp.js`（极简 CDP 客户端，启动失败时会带出浏览器 stderr 尾部）、`tests/helpers.js`（各浏览器套件共用的交互/解码/断言工具）。`tests/browser-bugs.js` 已退役（历史缺陷全部修复，有价值的真实点击/按键用例已迁入 `browser.js`/`browser-ux.js`/`browser-media.js`），不再运行；历史记录保留在 `tests/STRESS.md`。
+
+### 截图工具（不是测试）
+
+```powershell
+node tests/shot.js      # 造一份示例数据并截图（tests/shots/style-*.png），改界面时手动运行
+```
+
+浏览器测试需要本机装有 Chrome 或 Edge；路径不在默认位置时用环境变量 `CHROME_PATH` 指定。沙箱里若报 `crash server failed to launch` / `OpenProcess 拒绝访问`，属执行环境限制（见 `tests/STRESS.md` §1.1），放开子进程权限后再跑。

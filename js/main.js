@@ -264,12 +264,13 @@
   }
 
   /**
-   * 在折叠按钮旁显示「正在输入：字段名」。
+   * 在可见祖先的折叠按钮旁显示「正在输入：节点名 · 字段名」。
    *
-   * 为什么需要它：折叠之后卡片上什么都看不到，用户改的到底是哪个节点的什么，
-   * 画布上没有任何反馈。把提示挂在卡片边上一个，视线不用跳到右侧面板。
+   * 为什么需要它：正在编辑的节点被祖先折叠隐藏之后，它的卡片不在画布上，
+   * 用户看不到自己改的是哪个节点的什么。把提示挂到画布上仍可见的那个祖先的折叠按钮旁，
+   * 视线不用跳到右侧面板。
    *
-   * 只在「焦点在面板输入框里」时显示——没在打字就不打扰。
+   * 只在「焦点在面板输入框里」且被编辑节点不可见时显示——没在打字就不打扰。
    */
   var FIELD_LABELS = {
     title: '标题', time: '时刻', body: '正文',
@@ -294,6 +295,20 @@
     });
   }
 
+  /**
+   * 「正在输入：节点名 · 字段」提示。
+   *
+   * 什么时候需要它：正在编辑的节点被某个祖先折叠隐藏了——它的卡片不在画布上，
+   * 用户看不到自己在改哪个节点的什么。此时把提示挂到「画布上离它最近的可见祖先」的
+   * 折叠按钮（.node-toggle）旁边：纵向视图在按钮右侧，横向视图在按钮正下方。
+   * 被编辑的节点本身可见时（包括它只是折叠了自己的子节点）不显示，卡片上能直接看到文字。
+   *
+   * 多层折叠时从被编辑节点沿父链向上找，第一个在画布上找得到的祖先就是挂载点。
+   *
+   * 焦点判断：焦点在面板输入框里时显示；用户用鼠标点折叠按钮时，
+   * 按钮的 mousedown 已阻止抢焦点（见 view-common.js 的 node-toggle），
+   * 所以点完按钮焦点仍在输入框里，提示照常显示。
+   */
   function syncTypingHint() {
     clearTypingHint();
     var active = document.activeElement;
@@ -303,14 +318,35 @@
 
     var nodeId = store.selection.nodeId;
     if (!nodeId) return;
-    var item = canvas.querySelector('li.node[data-node-id="' + nodeId + '"]');
-    if (!item) return;
-    var card = item.querySelector('.node-card');
-    if (!card) return;
+    var node = store.findNode(nodeId);
+    if (!node) return;
 
-    card.classList.add('is-typing');
-    typingHint = TL.h('span', { class: 'typing-hint' }, '正在输入：' + fieldLabelOf(field));
-    card.appendChild(typingHint);
+    // 被编辑节点自己在画布上可见：不显示提示
+    if (canvas.querySelector('li.node[data-node-id="' + nodeId + '"]')) return;
+
+    // 向上找第一个仍在画布上的祖先（它的折叠隐藏了被编辑节点）
+    var loc = store.locate(nodeId);
+    var parentId = loc && loc.parentId;
+    var anchor = null;
+    while (parentId) {
+      var found = canvas.querySelector('li.node[data-node-id="' + parentId + '"]');
+      if (found) { anchor = found; break; }
+      var parentLoc = store.locate(parentId);
+      parentId = parentLoc && parentLoc.parentId;
+    }
+    if (!anchor) return;
+    var anchorCard = anchor.querySelector('.node-card');
+    if (!anchorCard) return;
+    var toggle = anchorCard.querySelector('.node-edge > .node-toggle');
+    if (!toggle) return;
+
+    anchorCard.classList.add('is-typing');
+    // 提示文字带上正在编辑的节点名，多层折叠时也能一眼看出改的是哪一个
+    var name = node.title || '未命名节点';
+    typingHint = TL.h('span', { class: 'typing-hint', title: name + ' · ' + fieldLabelOf(field) },
+      '正在输入：' + name + ' · ' + fieldLabelOf(field));
+    // 放进祖先的按钮位（.node-edge），让它相对那个折叠按钮定位
+    toggle.parentNode.appendChild(typingHint);
   }
 
   function render(info) {

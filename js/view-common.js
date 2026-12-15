@@ -229,13 +229,15 @@
     var card = TL.h('div', {
       class: 'node-card' + (selected ? ' is-selected' : '') + (primary ? ' is-primary' : ''),
       draggable: true,
+      // 折叠时子节点内容看不见，「正在输入」提示改挂到折叠按钮旁边（见 main.js 的 syncTypingHint）。
+      // 展开时能直接看到正在改的文字，不再显示提示，免得遮住子节点或连接线。
+      dataset: { nodeId: nodeId, collapsed: node.collapsed ? 'true' : 'false' },
       // roving tabindex：只有主选中项能 Tab 到，其余是 -1。
       // 否则 500 个节点就是 500 个 tab 停靠点，键盘反而更没法用。
       tabindex: primary ? '0' : '-1',
       role: 'treeitem',
       'aria-label': label,
       'aria-selected': selected ? 'true' : 'false',
-      dataset: { nodeId: nodeId },
       onmousedown: function (event) {
         // 双击的第二下不要选中文字：标题马上要换成输入框
         if (event.detail >= 2 && !isInteractive(event.target, event.currentTarget)) {
@@ -293,6 +295,11 @@
           draggable: false,
           title: node.collapsed ? '展开' : '折叠',
           'aria-label': node.collapsed ? '展开子节点' : '折叠子节点',
+          // 真实鼠标按下时阻止按钮抢走面板输入框的焦点：
+          // 用户正在面板里打字，顺手点折叠按钮后焦点一旦落到按钮上，
+          // 既不能继续输入，折叠按钮旁也不会出现「正在输入」提示（提示只在焦点还在输入框里时显示）。
+          // 键盘激活（detail === 0）不拦，Tab 到按钮上按回车/空格照常可用。
+          onmousedown: function (event) { event.preventDefault(); },
           onclick: function (event) {
             event.stopPropagation();
             store.toggleCollapse(nodeId);
