@@ -1,0 +1,8 @@
+node_modules/
+settings.json
+fonts/
+dist/settings.json
+dist/fonts/
+tests/logs/
+tests/shots/
+tests/downloads/

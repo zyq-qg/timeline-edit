@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>时间轴编辑工具</title>
+  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="print.css">
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <div class="topbar-group">
+      <span class="project-name" id="project-name">未命名项目</span>
+    </div>
+    <div class="topbar-group">
+      <button class="btn" type="button" id="btn-new" title="新建项目（Ctrl+N）">新建</button>
+      <button class="btn" type="button" id="btn-open" title="打开本地项目（Ctrl+O）">打开</button>
+      <button class="btn" type="button" id="btn-save" title="保存（Ctrl+S）">保存</button>
+      <button class="btn" type="button" id="btn-save-as" title="另存为（Ctrl+Shift+S）">另存为</button>
+      <button class="btn" type="button" id="btn-drafts" title="草稿列表：保存当前为草稿、恢复或删除草稿（Ctrl+Shift+D）">草稿</button>
+      <button class="btn" type="button" id="btn-markdown" title="导入或导出 Markdown">Markdown</button>
+    </div>
+    <div class="topbar-group">
+      <button class="btn" type="button" id="btn-undo" title="撤销（Ctrl+Z）">撤销</button>
+      <button class="btn" type="button" id="btn-redo" title="重做（Ctrl+Y）">重做</button>
+    </div>
+    <div class="topbar-group">
+      <button class="btn" type="button" id="btn-search" title="搜索节点（Ctrl+K）">搜索</button>
+    </div>
+    <div class="topbar-group">
+      <span class="seg" role="group" aria-label="视图方向">
+        <button class="seg-btn" type="button" id="btn-vertical" title="纵向：时间自上而下">纵向</button>
+        <button class="seg-btn" type="button" id="btn-horizontal" title="横向：时间自左向右">横向</button>
+      </span>
+      <label class="topbar-select" title="连接线的画法">
+        <span class="topbar-select-label">连接线</span>
+        <select id="sel-connector" class="select"></select>
+      </label>
+    </div>
+    <div class="topbar-group">
+      <span class="seg" role="group" aria-label="缩放">
+        <button class="seg-btn" type="button" id="btn-zoom-out" title="缩小（Ctrl+-）">－</button>
+        <button class="seg-btn seg-value" type="button" id="btn-zoom-reset" title="恢复 100%（Ctrl+0）">100%</button>
+        <button class="seg-btn" type="button" id="btn-zoom-in" title="放大（Ctrl+=）">＋</button>
+      </span>
+      <button class="btn" type="button" id="btn-zoom-fit" title="缩到刚好铺满窗口">适应窗口</button>
+    </div>
+    <div class="topbar-group topbar-end">
+      <button class="btn" type="button" id="btn-help" title="功能介绍与界面布局（Ctrl+H）">帮助</button>
+      <button class="btn" type="button" id="btn-settings" title="应用设置：快捷键、字体（保存在应用根目录）">设置</button>
+      <button class="btn btn-primary" type="button" id="btn-print" title="生成打印视图（Ctrl+P）">打印视图</button>
+    </div>
+  </header>
+
+  <div class="workspace-banner" id="workspace-banner" hidden>
+    <span class="workspace-banner-text" id="workspace-banner-text"></span>
+    <button class="btn btn-small btn-primary" type="button" id="btn-workspace-action">选择应用根目录</button>
+    <button class="btn btn-small" type="button" id="btn-workspace-dismiss">稍后</button>
+  </div>
+
+  <nav class="page-tabs" id="page-tabs" aria-label="页面"></nav>
+
+  <main class="workspace">
+    <section class="canvas" id="canvas" role="tree" aria-label="时间轴画布" tabindex="0"></section>
+    <aside class="panel" id="panel" aria-label="属性"></aside>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status"></span>
+    <span class="statusbar-help">
+      回车 新增同级 · Tab 新增子节点 · Delete 删除 · Ctrl+Z 撤销 · Ctrl+点击 多选 · 按住 Alt 悬停 出加号 · 双击 改名 · 右键 更多操作
+    </span>
+  </footer>
+
+  <!-- 打印视图：平时隐藏，生成后覆盖整个窗口 -->
+  <section class="print-preview" id="print-preview" hidden>
+    <div class="print-toolbar">
+      <button class="btn" type="button" id="btn-print-back" title="返回编辑（Esc）">返回编辑</button>
+      <span class="print-toolbar-hint">下面的内容就是打印出来的样子</span>
+      <button class="btn" type="button" id="btn-print-png" title="把这份内容导出成一张 PNG 图片">导出 PNG</button>
+      <button class="btn btn-primary" type="button" id="btn-print-go" title="调用浏览器打印，可选「另存为 PDF」">打印 / 存为 PDF</button>
+    </div>
+    <div class="print-sheet">
+      <article class="print-root" id="print-root"></article>
+    </div>
+  </section>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- 单一打包脚本（支持 file:// 直接打开，不使用 type="module"） -->
+  <script src="app.js"></script>
+</body>
+</html>

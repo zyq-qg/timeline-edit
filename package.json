@@ -1,0 +1,28 @@
+{
+  "name": "timeline-edit",
+  "version": "1.0.0-alpha.0",
+  "private": true,
+  "description": "多时间轴图文故事板编排工具（离线单页，支持 file:// 直接打开）",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node tests/run-all.ts",
+    "test:list": "node tests/run-all.ts --list",
+    "test:unit": "node --test \"tests/unit/*.test.ts\""
+  },
+  "dependencies": {
+    "@zip.js/zip.js": "^2.7.57",
+    "diff": "^8.0.2",
+    "idb": "^8.0.2",
+    "immer": "^10.1.1",
+    "marked": "^15.0.7",
+    "nanoid": "^5.1.5",
+    "valibot": "^1.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.2"
+  }
+}
