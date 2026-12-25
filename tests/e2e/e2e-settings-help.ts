@@ -213,6 +213,16 @@ const browser = await launch({});
 const pages: CdpPage[] = [];
 
 async function openCleanPage(): Promise<{ page: CdpPage; helper: BrowserHelper }> {
+  const prev = pages[pages.length - 1];
+  if (prev) {
+    await prev.evaluate(`
+      if (window.TL) {
+        await TL.drafts?.abandonCurrent?.();
+        await TL.draftDb?.clearAll?.();
+      }
+      return true;
+    `).catch(() => {});
+  }
   const page = await browser.newPage(DIST_INDEX_URL);
   pages.push(page);
   const helper = attachBrowser(browser, page);

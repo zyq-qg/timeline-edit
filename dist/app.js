@@ -248,9 +248,6 @@ var TimelineApp = (() => {
     chunkSize = toNumber(chunkSize);
     return Number.isInteger(chunkSize) && chunkSize >= MINIMUM_PROPERTY_VALUE ? Math.max(chunkSize, MINIMUM_CHUNK_SIZE) : DEFAULT_CHUNK_SIZE;
   }
-  function configure(configuration) {
-    Object.assign(config, checkConfiguration(normalizeConfiguration(configuration)));
-  }
   function checkConfiguration(configuration) {
     const checkedConfiguration = {};
     for (const propertyName of CONFIGURABLE_PROPERTY_NAMES) {
@@ -2379,9 +2376,6 @@ var TimelineApp = (() => {
       return false;
     }
   }
-  function decodeTextRemovingBOM(value, encoding) {
-    return decode(value, encoding, false);
-  }
   function decode(value, encoding, ignoreBOM) {
     if (encoding && encoding.trim().toLowerCase() == "cp437") {
       return decodeCP437(value);
@@ -2444,7 +2438,7 @@ var TimelineApp = (() => {
       return reader.readable;
     }
   }
-  var ERR_ITERATOR_COMPLETED_TOO_SOON, ERR_WRITER_NOT_INITIALIZED, ERR_WRITER_SIZE_NOT_WRITABLE, CONTENT_TYPE_TEXT_PLAIN, DEFAULT_BUFFER_SIZE, DEFAULT_MAXIMUM_RANGE_SIZE, END_OF_CENTRAL_DIR_SEARCH_LENGTH, PROPERTY_NAME_WRITABLE, DISK_BOUNDARY, Stream, Reader, Writer, blobSliceReliable, blobSliceProbe, BlobReader, BlobWriter, TextReader, TextWriter, Uint8ArrayReader, Uint8ArrayWriter, SplitDataReader, SplitDataWriter, GenericReader, GenericWriter;
+  var ERR_ITERATOR_COMPLETED_TOO_SOON, ERR_WRITER_NOT_INITIALIZED, ERR_WRITER_SIZE_NOT_WRITABLE, DEFAULT_BUFFER_SIZE, DEFAULT_MAXIMUM_RANGE_SIZE, END_OF_CENTRAL_DIR_SEARCH_LENGTH, PROPERTY_NAME_WRITABLE, DISK_BOUNDARY, Stream, Reader, Writer, blobSliceReliable, blobSliceProbe, BlobReader, BlobWriter, Uint8ArrayReader, Uint8ArrayWriter, SplitDataReader, SplitDataWriter, GenericReader, GenericWriter;
   var init_io = __esm({
     "node_modules/@zip.js/zip.js/lib/core/io.js"() {
       init_constants();
@@ -2455,7 +2449,6 @@ var TimelineApp = (() => {
       ERR_ITERATOR_COMPLETED_TOO_SOON = "Writer iterator completed too soon";
       ERR_WRITER_NOT_INITIALIZED = "Writer not initialized";
       ERR_WRITER_SIZE_NOT_WRITABLE = "Invalid writer (size must be writable)";
-      CONTENT_TYPE_TEXT_PLAIN = "text/plain";
       DEFAULT_BUFFER_SIZE = 256 * 1024;
       DEFAULT_MAXIMUM_RANGE_SIZE = 16 * 1024 * 1024;
       END_OF_CENTRAL_DIR_SEARCH_LENGTH = END_OF_CENTRAL_DIR_LENGTH + MAX_16_BITS;
@@ -2568,32 +2561,6 @@ var TimelineApp = (() => {
         }
         getData() {
           return this.blobPromise;
-        }
-      };
-      TextReader = class extends BlobReader {
-        constructor(text) {
-          super(new Blob([text], { type: CONTENT_TYPE_TEXT_PLAIN }));
-        }
-      };
-      TextWriter = class extends BlobWriter {
-        constructor(encoding) {
-          super();
-          Object.assign(this, {
-            encoding,
-            utf8: !encoding || encoding.toLowerCase() == "utf-8"
-          });
-        }
-        async getData() {
-          const {
-            encoding,
-            utf8
-          } = this;
-          const blob = await super.getData();
-          if (blob.text && utf8) {
-            return blob.text();
-          } else {
-            return decodeTextRemovingBOM(new Uint8Array(await blob.arrayBuffer()), encoding);
-          }
         }
       };
       Uint8ArrayReader = class extends Reader {
@@ -4732,8 +4699,7 @@ var TimelineApp = (() => {
   // src/app.ts
   var app_exports = {};
   __export(app_exports, {
-    bootstrapApp: () => bootstrapApp,
-    verifyPhase0: () => verifyPhase0
+    bootstrapApp: () => bootstrapApp
   });
 
   // node_modules/immer/dist/immer.mjs
@@ -5946,9 +5912,6 @@ var TimelineApp = (() => {
   var PICKER_ID_PROJECT = "timeline-edit-project";
   var PICKER_ID_WORKSPACE = "timeline-edit-workspace";
 
-  // node_modules/nanoid/url-alphabet/index.js
-  var urlAlphabet = "useandom-26T198340PX75pxJACKVERYMINDBUSHWOLF_GQZbfghjklqvwyzrict";
-
   // node_modules/nanoid/index.browser.js
   var random = (bytes) => crypto.getRandomValues(new Uint8Array(bytes));
   var customRandom = (alphabet, defaultSize, getRandom) => {
@@ -5985,14 +5948,6 @@ var TimelineApp = (() => {
     };
   };
   var customAlphabet = (alphabet, size = 21) => customRandom(alphabet, size | 0, random);
-  var nanoid = (size = 21) => {
-    let id = "";
-    let bytes = crypto.getRandomValues(new Uint8Array(size |= 0));
-    while (size--) {
-      id += urlAlphabet[bytes[size] & 63];
-    }
-    return id;
-  };
 
   // src/core/utils/id.ts
   var generateId = customAlphabet("0123456789abcdefghijklmnopqrstuvwxyz", 12);
@@ -31227,211 +31182,6 @@ ${annotation}` : annotation;
 
   // src/app.ts
   enablePatches();
-  var WORKER_SCRIPT = `
-self.onmessage = function(e) {
-  const view = new Uint8Array(e.data);
-  let sum = 0;
-  for (let i = 0; i < view.length; i++) sum = (sum + view[i]) >>> 0;
-  self.postMessage({ sum, byteLength: view.byteLength });
-};
-`;
-  function testWorkerUrl(url) {
-    return new Promise((resolve, reject) => {
-      let worker;
-      try {
-        worker = new Worker(url);
-      } catch (err) {
-        reject(err);
-        return;
-      }
-      const timer = setTimeout(() => {
-        worker.terminate();
-        reject(new Error("Worker timeout"));
-      }, 3e3);
-      worker.onerror = (ev) => {
-        clearTimeout(timer);
-        worker.terminate();
-        reject(new Error(ev.message || "Worker error event"));
-      };
-      worker.onmessage = (ev) => {
-        clearTimeout(timer);
-        worker.terminate();
-        const data = ev.data;
-        if (data.sum === 15 && data.byteLength === 5) resolve(true);
-        else reject(new Error("Unexpected worker response"));
-      };
-      const buf = new Uint8Array([1, 2, 3, 4, 5]).buffer;
-      worker.postMessage(buf, [buf]);
-    });
-  }
-  async function runZipRoundtrip(useWebWorkers) {
-    configure({ useWebWorkers });
-    const blobWriter = new BlobWriter("application/zip");
-    const writer = new ZipWriter(blobWriter, { zip64: true, level: 0 });
-    await writer.add("project.json", new TextReader(JSON.stringify({ title: "中文时间轴测试" })));
-    await writer.add("assets/测试图片.bin", new Uint8ArrayReader(new Uint8Array([10, 20, 30, 40])));
-    const zipBlob = await writer.close();
-    const reader = new ZipReader(new BlobReader(zipBlob));
-    const entries = await reader.getEntries();
-    const jsonEntry = entries.find((e3) => e3.filename === "project.json");
-    const binEntry = entries.find((e3) => e3.filename === "assets/测试图片.bin");
-    if (!jsonEntry || !("getData" in jsonEntry) || !binEntry || !("getData" in binEntry)) {
-      await reader.close();
-      return false;
-    }
-    const text = await jsonEntry.getData(new TextWriter());
-    const bytes = await binEntry.getData(new Uint8ArrayWriter());
-    await reader.close();
-    return text.includes("中文时间轴测试") && bytes.length === 4 && bytes[2] === 30;
-  }
-  async function runZipCrcCorruptionCheck() {
-    configure({ useWebWorkers: false });
-    const blobWriter = new BlobWriter("application/zip");
-    const writer = new ZipWriter(blobWriter, { zip64: true, level: 0 });
-    await writer.add("hello.txt", new TextReader("hello-crc-check-payload"));
-    const zipBlob = await writer.close();
-    const raw = new Uint8Array(await zipBlob.arrayBuffer());
-    const marker = new TextEncoder().encode("hello-crc");
-    let idx = -1;
-    outer: for (let i2 = 0; i2 <= raw.length - marker.length; i2++) {
-      for (let j = 0; j < marker.length; j++) {
-        if (raw[i2 + j] !== marker[j]) continue outer;
-      }
-      idx = i2;
-      break;
-    }
-    if (idx < 0) return false;
-    raw[idx] = raw[idx] ^ 255;
-    const reader = new ZipReader(new BlobReader(new Blob([raw])), { checkSignature: true });
-    try {
-      const entries = await reader.getEntries();
-      const first = entries[0];
-      if (!first || !("getData" in first)) return false;
-      await first.getData(new TextWriter(), { checkSignature: true });
-      return false;
-    } catch {
-      return true;
-    } finally {
-      await reader.close().catch(() => {
-      });
-    }
-  }
-  async function verifyPhase0(fontBase64) {
-    const base = { nodes: { n1: { title: "旧标题", count: 1 } } };
-    const [next, patches, inversePatches] = produceWithPatches(base, (draft) => {
-      draft.nodes.n1.title = "新标题";
-    });
-    const reverted = applyPatches(next, inversePatches);
-    const reapplied = applyPatches(reverted, patches);
-    const immerPatchesOk = reverted.nodes.n1.title === "旧标题" && reapplied.nodes.n1.title === "新标题";
-    const Schema = object({ format: literal("timeline-edit"), version: literal(4) });
-    const okParse = safeParse(Schema, { format: "timeline-edit", version: 4 });
-    const badParse = safeParse(Schema, { format: "other", version: 1 });
-    const valibotOk = okParse.success && !badParse.success;
-    const tokens = marked.lexer("# 顶层\n\n```md\n# 代码里的井号\n```\n");
-    const headings = tokens.filter((t3) => t3.type === "heading");
-    const markedOk = headings.length === 1;
-    const changes = diffLines("第一行\n第二行\n", "第一行\n改过的第二行\n");
-    const diffOk = changes.some((c) => c.added) && changes.some((c) => c.removed);
-    const id = nanoid(12);
-    const nanoidOk = typeof id === "string" && id.length === 12;
-    let blobWorkerOk = false;
-    let blobWorkerError;
-    try {
-      const blobUrl = URL.createObjectURL(new Blob([WORKER_SCRIPT], { type: "text/javascript" }));
-      blobWorkerOk = await testWorkerUrl(blobUrl);
-      URL.revokeObjectURL(blobUrl);
-    } catch (err) {
-      blobWorkerError = err instanceof Error ? err.message : String(err);
-    }
-    let dataWorkerOk = false;
-    let dataWorkerError;
-    try {
-      const dataUrl = "data:text/javascript;base64," + btoa(WORKER_SCRIPT);
-      dataWorkerOk = await testWorkerUrl(dataUrl);
-    } catch (err) {
-      dataWorkerError = err instanceof Error ? err.message : String(err);
-    }
-    const zip64NoWorkerOk = await runZipRoundtrip(false);
-    let zip64WithWorkerOk = false;
-    let zip64WorkerError;
-    try {
-      zip64WithWorkerOk = await runZipRoundtrip(true);
-    } catch (err) {
-      zip64WorkerError = err instanceof Error ? err.message : String(err);
-    }
-    const zipCrcDetectOk = await runZipCrcCorruptionCheck();
-    let indexedDbOk = false;
-    let indexedDbError;
-    try {
-      const db = await openDB("tl-phase0-verify", 1, {
-        upgrade(d) {
-          d.createObjectStore("kv");
-        }
-      });
-      await db.put("kv", { hello: "world" }, "k1");
-      const got = await db.get("kv", "k1");
-      await db.delete("kv", "k1");
-      db.close();
-      indexedDbOk = got?.hello === "world";
-    } catch (err) {
-      indexedDbError = err instanceof Error ? err.message : String(err);
-    }
-    let canvasCustomFontOk = false;
-    let canvasPngBytes = 0;
-    if (fontBase64 && fontBase64.length > 0) {
-      const binStr = atob(fontBase64);
-      const arr = new Uint8Array(binStr.length);
-      for (let i2 = 0; i2 < binStr.length; i2++) arr[i2] = binStr.charCodeAt(i2);
-      const face = new FontFace("Phase0CustomFont", arr.buffer);
-      await face.load();
-      document.fonts.add(face);
-      await document.fonts.ready;
-    }
-    const canvas = document.createElement("canvas");
-    canvas.width = 320;
-    canvas.height = 80;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, 320, 80);
-      ctx.fillStyle = "#111111";
-      ctx.font = fontBase64?.length ? '24px "Phase0CustomFont", sans-serif' : "24px sans-serif";
-      ctx.fillText("时间轴 Canvas 导出 123", 16, 48);
-      const imgData = ctx.getImageData(0, 0, 320, 80).data;
-      let darkPixels = 0;
-      for (let i2 = 0; i2 < imgData.length; i2 += 4) {
-        if (imgData[i2] < 128) darkPixels++;
-      }
-      const pngBlob = await new Promise((r2) => canvas.toBlob(r2, "image/png"));
-      canvasPngBytes = pngBlob ? pngBlob.size : 0;
-      canvasCustomFontOk = darkPixels > 50 && canvasPngBytes > 200;
-    }
-    const fsAccessApiPresent = typeof window.showOpenFilePicker === "function" && typeof window.showSaveFilePicker === "function" && typeof window.showDirectoryPicker === "function";
-    return {
-      protocol: location.protocol,
-      origin: location.origin,
-      immerPatchesOk,
-      valibotOk,
-      markedOk,
-      diffOk,
-      nanoidOk,
-      blobWorkerOk,
-      blobWorkerError,
-      dataWorkerOk,
-      dataWorkerError,
-      zip64NoWorkerOk,
-      zip64WithWorkerOk,
-      zip64WorkerError,
-      zipCrcDetectOk,
-      indexedDbOk,
-      indexedDbError,
-      canvasCustomFontOk,
-      canvasPngBytes,
-      fsAccessApiPresent
-    };
-  }
-  window.TLPhase0 = { verifyPhase0 };
   window.TLCore = core_exports;
   function bootstrapApp() {
     if (typeof document === "undefined" || !document.getElementById("canvas")) {

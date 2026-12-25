@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "shortcuts": {
+    "project.new": "Ctrl+N",
+    "project.open": "Ctrl+O",
+    "project.save": "Ctrl+S",
+    "project.saveAs": "Ctrl+Shift+S",
+    "drafts.open": "Ctrl+Shift+D",
+    "search.open": "Ctrl+K",
+    "print.open": "Ctrl+P",
+    "zoom.in": "Ctrl+=",
+    "zoom.out": "Ctrl+-",
+    "zoom.reset": "Ctrl+0",
+    "edit.undo": "Ctrl+Z",
+    "edit.redo": "Ctrl+Y",
+    "edit.selectAll": "Ctrl+A",
+    "edit.copy": "Ctrl+C",
+    "edit.cut": "Ctrl+X",
+    "edit.duplicate": "Ctrl+D",
+    "help.open": "Ctrl+H",
+    "node.addAfter": "Enter",
+    "node.addChild": "Tab",
+    "node.delete": "Delete",
+    "node.moveUp": "Alt+ArrowUp",
+    "node.moveDown": "Alt+ArrowDown",
+    "canvas.prev": "ArrowUp",
+    "canvas.next": "ArrowDown",
+    "canvas.first": "Home",
+    "canvas.last": "End",
+    "selection.clear": "Escape"
+  },
+  "typography": {
+    "roles": {
+      "ui": {
+        "fontId": "",
+        "size": 14,
+        "weight": 400,
+        "lineHeight": 1.6
+      },
+      "title": {
+        "fontId": "",
+        "size": 14,
+        "weight": 600,
+        "lineHeight": 1.45
+      },
+      "body": {
+        "fontId": "",
+        "size": 12.5,
+        "weight": 400,
+        "lineHeight": 1.55
+      },
+      "time": {
+        "fontId": "",
+        "size": 12,
+        "weight": 400,
+        "lineHeight": 1.4
+      }
+    }
+  },
+  "fonts": [],
+  "onboarding": {
+    "helpSeen": false
+  }
+}
